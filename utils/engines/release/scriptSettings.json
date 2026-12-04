@@ -1,14 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema",
   "title": "Postclient Release Script Settings",
-  "description": "Community desktop pipeline. GitHub assets are siblings: portable zip, Windows setup exe, Flatpak. MsixPack writes a Store .msix (kept in releases/, not a GitHub asset). The zip never contains the installer, Flatpak, or MSIX. Self-contained publish — no .NET SDK on the user PC. Default Windows install is C:\\Program Files\\MaksIT\\Postclient.",
+  "description": "Community desktop pipeline. GitHub assets: portable zip (UI+Api win-x64), Windows setup exe (Client/Server/Both; default both + Api service), Flatpak (client), Linux Api host tar.gz. MsixPack writes Store .msix variants (both/client/server; kept in releases/, not GitHub assets). Self-contained publish — no .NET SDK on the user PC. Default Windows install is C:\\Program Files\\MaksIT\\Postclient.",
   "plugins": [
     {
       "name": "DotNetReleaseVersion",
       "stageLabel": "build",
       "enabled": true,
       "projectFiles": [
-        "..\\..\\..\\src\\MaksIT.PostClient.UI\\MaksIT.PostClient.UI.csproj"
+        "..\\..\\..\\src\\MaksIT.PostClient.UI\\MaksIT.PostClient.UI.csproj",
+        "..\\..\\..\\src\\MaksIT.PostClient\\MaksIT.PostClient.csproj"
       ]
     },
     {
@@ -33,7 +34,8 @@
       "stageLabel": "build",
       "enabled": true,
       "projectFiles": [
-        "..\\..\\..\\src\\MaksIT.PostClient.UI\\MaksIT.PostClient.UI.csproj"
+        "..\\..\\..\\src\\MaksIT.PostClient.UI\\MaksIT.PostClient.UI.csproj",
+        "..\\..\\..\\src\\MaksIT.PostClient\\MaksIT.PostClient.csproj"
       ],
       "artifactsDir": "..\\..\\..\\releases",
       "runtimeIdentifiers": [
@@ -42,6 +44,25 @@
       ],
       "selfContained": true,
       "publishSingleFile": false
+    },
+    {
+      "name": "MergeApiPublish",
+      "stageLabel": "build",
+      "enabled": true,
+      "uiProjectName": "MaksIT.PostClient.UI",
+      "apiProjectName": "MaksIT.PostClient",
+      "runtimeIdentifier": "win-x64",
+      "requiredApiFile": "MaksIT.PostClient.exe"
+    },
+    {
+      "name": "LinuxHostPackage",
+      "stageLabel": "build",
+      "enabled": true,
+      "apiProjectName": "MaksIT.PostClient",
+      "runtimeIdentifier": "linux-x64",
+      "requiredApiFile": "MaksIT.PostClient",
+      "scriptsDir": "..\\..\\..\\packaging\\linux",
+      "tarballNamePattern": "postclient-api-{version}-linux-x64.tar.gz"
     },
     {
       "name": "DotNetCreateArchive",
@@ -59,11 +80,16 @@
       "installFolderName": "Postclient",
       "upgradeCode": "48c2b468-76c1-4451-b840-54fddfd65c41",
       "executableName": "MaksIT.PostClient.UI.exe",
+      "serviceExecutableName": "MaksIT.PostClient.exe",
+      "serviceName": "MaksITPostclientSync",
+      "serviceDisplayName": "MaksIT Postclient Api",
       "runtimeIdentifier": "win-x64",
       "installScope": "perMachine",
       "iconPath": "..\\..\\..\\src\\MaksIT.PostClient.UI\\Assets\\icon.ico",
       "exeNamePattern": "postclient-{version}.exe",
       "requiredPublishFiles": [
+        "MaksIT.PostClient.UI.exe",
+        "MaksIT.PostClient.exe",
         "MaksIT.PostClient.Client.dll",
         "MaksIT.IdentityHub.Client.dll",
         "MaksIT.IdentityHub.Contracts.dll"
@@ -79,10 +105,18 @@
       "displayName": "Postclient",
       "description": "Desktop mail client for the mailbox you already have",
       "executableName": "MaksIT.PostClient.UI.exe",
+      "serviceExecutableName": "MaksIT.PostClient.exe",
+      "packageRoles": [
+        "both",
+        "client",
+        "server"
+      ],
       "runtimeIdentifier": "win-x64",
       "iconPath": "..\\..\\..\\src\\MaksIT.PostClient.UI\\Assets\\icon.png",
       "msixNamePattern": "postclient-{version}.msix",
       "requiredPublishFiles": [
+        "MaksIT.PostClient.UI.exe",
+        "MaksIT.PostClient.exe",
         "MaksIT.PostClient.Client.dll",
         "MaksIT.IdentityHub.Client.dll",
         "MaksIT.IdentityHub.Contracts.dll"
@@ -154,7 +188,8 @@
         "*.zip",
         "*.exe",
         "*.flatpak",
-        "*.msix"
+        "*.msix",
+        "*.tar.gz"
       ]
     }
   ],
@@ -162,3 +197,5 @@
   "repoUtilsSecrets": "RepoUtilsSecrets",
   "vaultRepoUtilsApplication": "Shared"
 }
+
+
