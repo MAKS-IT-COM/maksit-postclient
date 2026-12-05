@@ -24,6 +24,7 @@ function Invoke-Plugin {
 
     Import-PluginDependency -ModuleName "Logging" -RequiredCommand "Write-Log"
     Import-PluginDependency -ModuleName "EngineContext" -RequiredCommand "Set-EngineFact"
+    Import-PluginDependency -ModuleName "DesktopPackSupport" -RequiredCommand "Get-PluginPropertyValue"
 
     $pluginSettings = $Settings
     $sharedSettings = $Settings.context

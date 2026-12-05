@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-05
+
+### Changed
+
+- Fix MergeApiPublish DesktopPackSupport import; patch release.
+
+
 ## [0.5.2] - 2026-12-05
 
 ### Changed
@@ -397,4 +404,5 @@ First release of Postclient: a desktop mail client for Windows, Linux, and macOS
 - Self-contained `win-x64` portable zip and Windows setup exe, Linux Flatpak via WSL Debian (no .NET SDK on the user PC).
 - Apple-style squircle product icon (envelope glyph, MAKS.IT cyan->navy) for the exe, window chrome, tray, WiX setup, and Flatpak. Not the brand origami M.
 - Unsigned `osx-arm64` and `osx-x64` DMGs attached when a GitHub Release is published (first launch: Open from the context menu).
+
 
