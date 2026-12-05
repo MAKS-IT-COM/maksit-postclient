@@ -11,7 +11,7 @@
 
 L’interface de l’application est en anglais, italien, français, allemand ou espagnol. Ces documents décrivent le même **client de messagerie de bureau** open source pour qui envoie et conserve de la **posta elettronica certificata (PEC)**, du **courrier électronique recommandé eIDAS (REM)** et du courrier **IMAP / POP3 / SMTP** ordinaire sous Windows, Linux et macOS.
 
-Postclient est un **client local**, pas une webmail. Il parle IMAP, POP3 et SMTP aux comptes que vous avez déjà : Gmail, Microsoft 365, **PEC** italienne chez un gestionnaire qualifié (Aruba, InfoCert Legalmail, Namirial, Poste Italiane, Register.it, Libero, et IMAP sur domaine personnalisé), et **REM** européenne lorsque l’opérateur publie IMAP/SMTP. Les avis restent sur cet ordinateur en `.eml` plus une archive SQLite interrogeable.
+Postclient est un **client local**, pas une webmail. Il parle IMAP, POP3 et SMTP aux comptes que vous avez déjà : Gmail, Microsoft 365, **PEC** italienne chez un gestionnaire qualifié (Aruba, InfoCert Legalmail, Namirial, Poste Italiane, Register.it, Libero, et IMAP sur domaine personnalisé), et **REM** européenne lorsque l’opérateur publie IMAP/SMTP. Les archives restent sur la machine (profil pour les stores locaux ; dossier partagé de la machine pour les boîtes serveur synchronisées par l’Api Postclient) en `.eml` plus SQLite interrogeable.
 
 Ce n’est **pas** un prestataire de services de confiance qualifié (QTSP), **pas** un opérateur PEC, **pas** une autorité d’horodatage et **pas** une boîte hébergée. Les enveloppes et accusés sont émis par le gestionnaire / QTSP. Ce programme les ouvre, affiche la preuve de livraison et conserve les originaux sur la machine.
 
@@ -35,7 +35,7 @@ La messagerie de bureau et le webmail traitent en général une **enveloppe** PE
 - **Fascicule d’`.eml` originaux** — exporter les messages sélectionnés comme les fichiers qu’un notaire, un guichet, une banque ou un juge peut conserver.
 - **De est un sélecteur de boîte** — pas d’expéditeur saisi librement ; l’envoi utilise l’identité SMTP du compte connecté.
 - **Étiquettes de dossier sur cet ordinateur** — copropriété, dossier client, avis fiscal. Les étiquettes sont locales, pas une base de cabinet en réseau.
-- **Archive locale du dossier entier** — Get Messages stocke **tout le dossier IMAP** dans `mail.db` plus les `.eml` sur disque (pas une fenêtre des N derniers). FTS sur objet, corps, texte des pièces PDF/XML/HTML/CSV/JSON et étiquettes.
+- **Archive locale du dossier entier** — Get Messages (via l’**Api Postclient** pour les boîtes serveur) indexe **tout le dossier IMAP** dans `mail.db` plus les `.eml` sur disque (pas une fenêtre des N derniers). FTS sur objet, corps, texte des pièces PDF/XML/HTML/CSV/JSON et étiquettes.
 - **Recherche de sens sur l’appareil (RAG)** — EmbeddingGemma 300M optionnel dans **Paramètres → Indices…**. Les vecteurs restent dans `mail.db`. Le courrier ne quitte pas la machine. Reconstruire ou réparer les indices mot-clé et sens.
 - **Règles entre boîtes** — déplacer, supprimer, marquer, étiqueter ; le dossier cible peut vivre sur un autre compte, y compris un **magasin de dossiers**. Import JSON ou fichier `.rwz` historique ; l’export est JSON.
 - **Magasins de dossiers** — créer, attacher, déplacer ou détacher un dossier qui contient les `.eml` et son propre `mail.db`. **Importer PST/OST…** copie le courrier dans un magasin ; le `.pst` n’est pas une boîte. Chemin par défaut : `%LocalAppData%\Postclient\stores\{nom}` (portable : `{installation}/data/stores/{nom}`).
@@ -75,7 +75,7 @@ Plusieurs boîtes peuvent être enregistrées. Les profils remplissent hôtes et
 
 Les boîtes IMAP certifiées utilisent le mot de passe du gestionnaire, ou un mot de passe d’application si la 2FA est active. **AR24**, **La Poste LRE** et d’autres LRE françaises ne sont en général **pas** de l’IMAP. **De-Mail** (Allemagne), **IncaMail** (Suisse) et **Lleida** (Espagne) non plus. Si l’opérateur a fourni des hôtes IMAP/POP3, choisissez **IMAP / POP3**. Sinon ce client n’ouvre pas cette boîte ; il peut encore afficher une preuve ETSI REM sur des messages importés en `.eml`.
 
-Gmail et Microsoft 365 passent par **Identity Hub** (`https://identity.maks-it.com`, id d’app `MaksIT.PostClient`). Les paramètres de compte ouvrent `/desktop-login?provider=Google|Microsoft&app=MaksIT.PostClient`. Le JWT Hub et le jeton de rafraîchissement restent dans `secrets.bin` ; IMAP utilise un jeton mailbox de courte durée (XOAUTH2). À la connexion, le client renouvelle la session Hub à partir de ce jeton, pour que Gmail et Outlook restent connectés après la fermeture. Si une version antérieure n’a enregistré que le JWT, reconnectez-vous une fois dans les paramètres de compte. Surcharge : `POSTCLIENT_IDENTITY_HUB`. Le mot de passe reste valable pour PEC et IMAP générique.
+Gmail et Microsoft 365 passent par **Identity Hub** (`https://identity.maks-it.com`, id d’app `MaksIT.PostClient`). Les paramètres de compte ouvrent `/desktop-login?provider=Google|Microsoft&app=MaksIT.PostClient`. Le bureau termine le login Hub et l’envoie à l’Api ; **l’hôte Api** conserve et renouvelle les sessions Hub pour les boîtes serveur. Le `secrets.bin` du profil sert aux secrets locaux ; l’oauth publié/serveur vit dans `service-secrets.bin` / store partagé. IMAP utilise un jeton mailbox de courte durée (XOAUTH2). Si une version antérieure n’a enregistré que le JWT, reconnectez-vous une fois dans les paramètres de compte. Surcharge : `POSTCLIENT_IDENTITY_HUB`. Le mot de passe reste valable pour PEC et IMAP générique.
 
 Mots de passe et jetons OAuth restent à côté des réglages (`DPAPI` sous Windows, mode `600` sous Linux/macOS), jamais dans `settings.json`.
 
@@ -138,21 +138,20 @@ Fedora : `gtk3 webkit2gtk4.1 libsoup3`.
 
 ## Archive locale, recherche par mots et index de sens
 
-« Get Messages » indexe **tout** le dossier IMAP dans SQLite (`mail.db`) plus les `.eml` sur disque. POP3 ne remplit que la boîte de réception. L’indexation tourne en arrière-plan ; la barre d’état indique l’avancement.
+« Get Messages » (via l’**Api Postclient** pour les boîtes serveur) indexe **tout** le dossier IMAP dans SQLite (`mail.db`) plus les `.eml` sur disque. POP3 ne remplit que la boîte de réception. L’indexation tourne en arrière-plan ; la barre d’état indique l’avancement.
 
 - **Paramètres → Indices…** : index mot-clé (FTS) et, en option, EmbeddingGemma 300M (~300 Mo) pour le sens. Le paquet ONNX se télécharge une fois dans le dossier de la machine (`ProgramData\MaksIT\Postclient\models`, ou `/var/lib/maksit/postclient/models` sous Linux) et est partagé par chaque compte et par le service de synchro. Les vecteurs restent dans `mail.db` sur cet ordinateur. Périphérique : Auto / CPU / GPU (DirectML sous Windows). Reconstruire ou réparer si la recherche est fausse. Les poids suivent les conditions Google Gemma. **Marques de spam…** liste ce que le filtre a appris.
 
 La recherche (dossier courant) couvre objet, corps, texte des pièces (PDF et text/XML/HTML/CSV/JSON), étiquettes et le sens lorsque le modèle est prêt. La zone de recherche a une × qui efface le texte. Les étiquettes n’existent que sur ce PC.
 
-L’archive est **uniquement sur cet ordinateur**. Fichier → Ouvrir le dossier d’archive / Exporter l’archive copie `mail.db` et les `.eml`. Emplacements :
+Les archives restent sur la machine et ne sont pas envoyées à MaksIT. Les **stores locaux** vivent dans ce profil ; les **boîtes serveur** utilisent le store partagé de la machine (sync Api). Fichier → Ouvrir le dossier d’archive ouvre le chemin de la boîte sélectionnée. Exporter l’archive copie un **store local** seulement ; pour le store machine Api, utilisez **Easy Migration → Créer un bundle serveur…**. Emplacements :
 
-| OS | Configuration | Données |
-|--|--|--|
-| Windows | `%AppData%\Postclient\` | `%LocalAppData%\Postclient\` |
-| Linux | `~/.config/postclient/` | `~/.local/share/postclient/` |
-| macOS | `~/Library/Application Support/Postclient/` | identique |
+| Périmètre | Windows | Linux | macOS |
+|--|--|--|--|
+| Profil client (config / stores locaux) | `%LocalAppData%\MaksIT\Postclient\` | `~/.local/share/postclient/` | `~/Library/Application Support/Postclient/` |
+| Store partagé machine (courrier serveur + Api) | `%ProgramData%\MaksIT\Postclient\` | `/var/lib/maksit/postclient/` | `/Users/Shared/MaksIT/Postclient/` |
 
-Surcharge : `POSTCLIENT_CONFIG` / `POSTCLIENT_DATA_DIR`. Le zip portable Windows avec `installType: portable` dans `settings.json` garde la config à côté de l’exécutable.
+Surcharge profil : `POSTCLIENT_CONFIG` / `POSTCLIENT_DATA_DIR`. Le zip portable Windows avec `installType: portable` dans `settings.json` garde la config à côté de l’exécutable.
 
 Le **QUOTA** IMAP du gestionnaire (si le serveur le publie) apparaît dans la barre d’état. C’est l’espace chez l’opérateur, pas un stockage cloud de cette application.
 
@@ -171,7 +170,7 @@ Le **QUOTA** IMAP du gestionnaire (si le serveur le publie) apparaît dans la ba
 | Compte partagé | **Paramètres du compte → Partager ce compte avec les autres utilisateurs de ce PC** : cette boîte passe dans le dossier de la machine (`ProgramData\MaksIT\Postclient`, ou `Public` si ProgramData n’est pas inscriptible ; `/var/lib/maksit/postclient` sous Linux ; `/Users/Shared/MaksIT/Postclient` sous macOS). Les autres utilisateurs la voient en ouvrant Postclient. Les mots de passe ne sont pas copiés. |
 | Easy Migration | **Fichier → Easy Migration → Créer un bundle…** demande la passphrase deux fois dans la même fenêtre, puis Enregistrer. Le `.postbundle` contient le courrier, les comptes, les secrets et le dossier de modèle partagé. **Ouvrir un bundle…** le restaure sur ce PC et réécrit les chemins des magasins. La synchro en arrière-plan reste arrêtée. |
 | Marques de spam | **Marquer comme spam** retient ce message sur ce PC et l’enseigne à chaque boîte, même après la disparition du message ou de la boîte. Le courrier semblable n’est qu’un indice. **Pas du spam** efface cette mémoire et renvoie le message dans la boîte de réception. Déplacer vers Indésirable n’enseigne pas le filtre. **Paramètres → Indices… → Marques de spam…** liste ce qui a été appris. |
-| Mises à jour et journal | **Aide → Rechercher des mises à jour…** interroge GitHub pour la dernière version et peut télécharger le paquet de ce système. **Aide → Journal** ouvre une fenêtre copiable sur le dossier des journaux. **Aide → À propos de Postclient** liste Info, Privacy, Security et Support sur maks-it.com. |
+| Mises à jour et journal | Les builds Microsoft Store se mettent à jour via le Store. **Aide → Journal** ouvre une fenêtre copiable sur le dossier des journaux. **Aide → À propos de Postclient** liste Info, Privacy, Security et Support sur maks-it.com. |
 | Règles | **Paramètres → Règles** : **Importer des règles…** lit l’export JSON de cette appli ou un fichier `.rwz` historique. **Exporter des règles…** écrit du JSON. Chaque règle est liée à un **compte** ; le dossier cible peut vivre sur une autre boîte (y compris un magasin). Elles s’exécutent à la récupération, à l’import et via **Exécuter toutes les règles**. |
 | Imprimer | HTML lisible du message (éventuellement désenveloppé) |
 | Enregistrer PDF | Le même contenu en PDF |

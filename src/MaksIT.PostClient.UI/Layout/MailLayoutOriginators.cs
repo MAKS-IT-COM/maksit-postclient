@@ -11,11 +11,65 @@ using MaksIT.PostClient.UI.ViewModels;
 namespace MaksIT.PostClient.UI.Layout;
 
 
+internal static class MailLayoutClamp {
+  public const double ChromeReserve = 120;
+
+  public static double ListHeight(double listHeight, double hostHeight) {
+    const double splitter = 4;
+    const double listMin = 120;
+    const double readingMin = 160;
+
+    if (hostHeight <= 0)
+      return Math.Max(listMin, listHeight);
+
+    var maxList = hostHeight - splitter - readingMin;
+    if (maxList < listMin)
+      return listMin;
+
+    return Math.Clamp(listHeight, listMin, maxList);
+  }
+
+  /// <summary>
+  /// Caps height only. Never invent or expand width to the window — that
+  /// collapses Grid columns (folder/reading disappear; list looks centered).
+  /// </summary>
+  public static Size CapHeight(Size available, Control? relative) {
+    var maxHeight = ContentViewportHeight(relative);
+    var height = available.Height;
+
+    if (double.IsInfinity(height) || height <= 0)
+      height = maxHeight > 0 ? maxHeight : 640;
+    else if (maxHeight > 0 && height > maxHeight + 2)
+      height = maxHeight;
+
+    return new Size(available.Width, height);
+  }
+
+  public static Size ContentViewport(Control? relative) {
+    if (TopLevel.GetTopLevel(relative) is Window { ClientSize.Width: > 0, ClientSize.Height: > 0 } window)
+      return new Size(
+        window.ClientSize.Width,
+        Math.Max(200, window.ClientSize.Height - ChromeReserve));
+
+    if (relative is { Bounds.Width: > 0, Bounds.Height: > 0 })
+      return relative.Bounds.Size;
+
+    return default;
+  }
+
+  public static double ContentViewportHeight(Control? relative) =>
+    ContentViewport(relative).Height;
+}
+
+
 internal sealed class MailGridOriginator : ILayoutOriginator {
   private readonly Grid _grid;
   private readonly Func<LayoutSettings> _layout;
   private MainViewModel? _hooked;
+  private Window? _window;
   private bool _appliedOnce;
+  private bool _syncing;
+  private Size _lastHostSize;
 
   public MailGridOriginator(Grid grid, Func<LayoutSettings> layout) {
     _grid = grid;
@@ -30,6 +84,9 @@ internal sealed class MailGridOriginator : ILayoutOriginator {
     _ = changed;
     Hook(_grid.DataContext as MainViewModel);
     _grid.DataContextChanged += (_, _) => Hook(_grid.DataContext as MainViewModel);
+    _grid.AttachedToVisualTree += (_, _) => HookWindow();
+    _grid.DetachedFromVisualTree += (_, _) => UnhookWindow();
+    HookWindow();
   }
 
   public void Apply(LayoutSettings layout) {
@@ -49,9 +106,13 @@ internal sealed class MailGridOriginator : ILayoutOriginator {
     var wide = _grid.DataContext is MainViewModel { IsWideLayout: true };
 
     if (wide) {
-      var listWidth = layout.ResolvedListWidth();
+      // List is * so it grows with the window; reading keeps a fixed width.
+      var readingWidth = ClampReadingWidth(
+        layout.ResolvedReadingWidth(),
+        ResolveHostWidth(),
+        folder);
       _grid.ColumnDefinitions = ColumnDefinitions.Parse(
-        string.Create(CultureInfo.InvariantCulture, $"{folder:0.##},4,{listWidth:0.##},4,*"));
+        string.Create(CultureInfo.InvariantCulture, $"{folder:0.##},4,*,4,{readingWidth:0.##}"));
       _grid.ColumnDefinitions[0].MinWidth = 160;
       _grid.ColumnDefinitions[2].MinWidth = 220;
       _grid.ColumnDefinitions[4].MinWidth = 280;
@@ -69,6 +130,7 @@ internal sealed class MailGridOriginator : ILayoutOriginator {
 
       Grid.SetColumn(reading, 4);
       Grid.SetRow(reading, 0);
+      RememberHostSize();
 
       return;
     }
@@ -78,8 +140,12 @@ internal sealed class MailGridOriginator : ILayoutOriginator {
     _grid.ColumnDefinitions[0].MinWidth = 160;
     _grid.ColumnDefinitions[2].MinWidth = 280;
 
+    // Absolute list rows must fit the host. A saved ListHeight near the window
+    // height (plus reading MinHeight) grows the shell past the client area, so
+    // the folder pane (RowSpan 3) never shrinks and its ScrollViewer never scrolls.
+    var hostHeight = ResolveHostHeight();
     if (layout.ListHeight >= 120) {
-      var listHeight = layout.ResolvedListHeight();
+      var listHeight = MailLayoutClamp.ListHeight(layout.ResolvedListHeight(), hostHeight);
       _grid.RowDefinitions = RowDefinitions.Parse(
         string.Create(CultureInfo.InvariantCulture, $"{listHeight:0.##},4,*"));
     }
@@ -102,9 +168,11 @@ internal sealed class MailGridOriginator : ILayoutOriginator {
 
     Grid.SetColumn(reading, 2);
     Grid.SetRow(reading, 2);
+    RememberHostSize();
   }
 
   public void Capture(LayoutSettings layout) {
+    CaptureFixed(layout);
   }
 
   private void Hook(MainViewModel? vm) {
@@ -128,6 +196,39 @@ internal sealed class MailGridOriginator : ILayoutOriginator {
       Apply(_layout());
   }
 
+  private void HookWindow() {
+    var window = TopLevel.GetTopLevel(_grid) as Window;
+
+    if (ReferenceEquals(_window, window))
+      return;
+
+    UnhookWindow();
+    _window = window;
+
+    if (_window is null)
+      return;
+
+    _window.Resized += OnWindowResized;
+    _window.PropertyChanged += OnWindowPropertyChanged;
+  }
+
+  private void UnhookWindow() {
+    if (_window is null)
+      return;
+
+    _window.Resized -= OnWindowResized;
+    _window.PropertyChanged -= OnWindowPropertyChanged;
+    _window = null;
+  }
+
+  private void OnWindowResized(object? sender, WindowResizedEventArgs e) =>
+    SyncFlexibleBands();
+
+  private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e) {
+    if (e.Property == Window.WindowStateProperty)
+      SyncFlexibleBands();
+  }
+
   private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e) {
     if (e.PropertyName is not (nameof(MainViewModel.ReadingLayout) or nameof(MainViewModel.IsWideLayout)))
       return;
@@ -135,6 +236,149 @@ internal sealed class MailGridOriginator : ILayoutOriginator {
     using (LayoutMemento.SuspendSave(_grid))
       Apply(_layout());
   }
+
+  private void SyncFlexibleBands() {
+    if (!_appliedOnce || _syncing)
+      return;
+
+    // Prefer the window client size on resize - grid Bounds can still be the
+    // pre-resize absolute row total and would re-clamp to a stale height.
+    var host = _window?.ClientSize ?? default;
+    if (host.Width <= 0 || host.Height <= 0)
+      host = _grid.Bounds.Size;
+
+    if (host.Width <= 0 || host.Height <= 0)
+      return;
+
+    // Shell sits under menu/toolbar/status; use content height for row clamp.
+    var content = new Size(host.Width, Math.Max(200, host.Height - 120));
+    if (NearlySame(content, _lastHostSize) && FlexibleBandsAreStar())
+      return;
+
+    _syncing = true;
+
+    try {
+      var layout = _layout();
+      // Keep folder/list splitter sizes, but do not snapshot list height from a
+      // stale oversized arrange - Apply reclamps against the new host.
+      CaptureFixed(layout, captureListHeight: false);
+
+      using (LayoutMemento.SuspendSave(_grid))
+        Apply(layout);
+
+      _lastHostSize = content;
+      _grid.InvalidateMeasure();
+      _grid.InvalidateArrange();
+    }
+    finally {
+      _syncing = false;
+    }
+  }
+
+  private void CaptureFixed(LayoutSettings layout, bool captureListHeight = true) {
+    var folder = Child(MailPaneRole.Folder);
+    var list = Child(MailPaneRole.List);
+    var reading = Child(MailPaneRole.Reading);
+    var wide = _grid.DataContext is MainViewModel { IsWideLayout: true };
+
+    var hostWidth = ResolveHostWidth();
+    if (folder is { Bounds.Width: > 0 }
+        && (hostWidth <= 0 || folder.Bounds.Width < hostWidth * 0.7))
+      layout.FolderWidth = folder.Bounds.Width;
+
+    if (wide) {
+      if (reading is { Bounds.Width: >= 280 }
+          && (hostWidth <= 0 || reading.Bounds.Width < hostWidth * 0.7))
+        layout.ReadingWidth = reading.Bounds.Width;
+
+      return;
+    }
+
+    if (list is null)
+      return;
+
+    if (captureListHeight && list.Bounds.Height >= 120) {
+      var host = ResolveHostHeight();
+      layout.ListHeight = host > 0
+        ? MailLayoutClamp.ListHeight(list.Bounds.Height, host)
+        : Math.Min(list.Bounds.Height, 2000);
+    }
+  }
+
+  private bool FlexibleBandsAreStar() {
+    var wide = _grid.DataContext is MainViewModel { IsWideLayout: true };
+
+    if (wide) {
+      if (_grid.ColumnDefinitions.Count < 5)
+        return false;
+
+      // List column (2) is the flexible band in wide layout.
+      return _grid.ColumnDefinitions[2].Width.IsStar;
+    }
+
+    if (_grid.ColumnDefinitions.Count < 3 || _grid.RowDefinitions.Count < 3)
+      return false;
+
+    return _grid.ColumnDefinitions[2].Width.IsStar && _grid.RowDefinitions[2].Height.IsStar;
+  }
+
+  private double ResolveHostWidth() {
+    if (_grid.Bounds.Width > 0)
+      return _grid.Bounds.Width;
+
+    if (_window is { ClientSize.Width: > 0 })
+      return _window.ClientSize.Width;
+
+    return _lastHostSize.Width;
+  }
+
+  private static double ClampReadingWidth(double readingWidth, double hostWidth, double folderWidth) {
+    const double splitters = 8;
+    const double listMin = 220;
+    const double readingMin = 280;
+
+    if (hostWidth <= 0)
+      return Math.Max(readingMin, readingWidth);
+
+    var maxReading = hostWidth - folderWidth - splitters - listMin;
+    if (maxReading < readingMin)
+      return readingMin;
+
+    return Math.Clamp(readingWidth, readingMin, maxReading);
+  }
+
+  private void RememberHostSize() {
+    var size = ResolveContentHostSize();
+    if (size.Width > 0 && size.Height > 0)
+      _lastHostSize = size;
+  }
+
+  private double ResolveHostHeight() {
+    var size = ResolveContentHostSize();
+    return size.Height > 0 ? size.Height : 0;
+  }
+
+  private Size ResolveContentHostSize() {
+    // Window client minus chrome is the authority on resize. Grid Bounds can
+    // still reflect an oversized absolute list row from the previous arrange.
+    if (_window is { ClientSize.Width: > 0, ClientSize.Height: > 0 }) {
+      var contentHeight = Math.Max(200, _window.ClientSize.Height - 120);
+      var width = _grid.Bounds.Width > 0 ? _grid.Bounds.Width : _window.ClientSize.Width;
+      var height = _grid.Bounds.Height > 0 && _grid.Bounds.Height <= contentHeight + 2
+        ? _grid.Bounds.Height
+        : contentHeight;
+
+      return new Size(width, height);
+    }
+
+    if (_grid.Bounds.Width > 0 && _grid.Bounds.Height > 0)
+      return _grid.Bounds.Size;
+
+    return _lastHostSize;
+  }
+
+  private static bool NearlySame(Size left, Size right) =>
+    Math.Abs(left.Width - right.Width) < 0.5 && Math.Abs(left.Height - right.Height) < 0.5;
 
   private Control? Child(MailPaneRole role) {
     foreach (var child in _grid.Children) {
@@ -154,16 +398,9 @@ internal sealed class ListPaneOriginator : ILayoutOriginator {
   public bool DeferSave => false;
 
   public void Attach(Action changed) {
-    if (_view.Parent is Grid grid) {
-      grid.LayoutUpdated += (_, _) => changed();
-
-      return;
-    }
-
-    _view.AttachedToLogicalTree += (_, _) => {
-      if (_view.Parent is Grid parent)
-        parent.LayoutUpdated += (_, _) => changed();
-    };
+    // SizeChanged only: LayoutUpdated fires on every message bind and was
+    // capturing mid-layout Bounds that broke folder/reading columns.
+    _view.SizeChanged += (_, _) => changed();
   }
 
   public void Apply(LayoutSettings layout) {
@@ -171,34 +408,43 @@ internal sealed class ListPaneOriginator : ILayoutOriginator {
       return;
 
     if (IsWide()) {
-      var column = Grid.GetColumn(_view);
-
-      if (column >= 0 && column < grid.ColumnDefinitions.Count)
-        grid.ColumnDefinitions[column].Width = new GridLength(layout.ResolvedListWidth());
-
+      // Wide list column is *; MailGridOriginator owns the absolute reading width.
       return;
     }
 
     var row = Grid.GetRow(_view);
 
-    if (row >= 0 && row < grid.RowDefinitions.Count)
-      grid.RowDefinitions[row].Height = new GridLength(layout.ResolvedListHeight());
+    if (row < 0 || row >= grid.RowDefinitions.Count)
+      return;
+
+    // Prefer window client height - grid Bounds can still be an oversized
+    // absolute-row total from a corrupt ListHeight capture.
+    var viewport = MailLayoutClamp.ContentViewport(_view);
+    var hostHeight = viewport.Height > 0
+      ? viewport.Height
+      : grid.Bounds.Height > 0
+        ? grid.Bounds.Height
+        : 0;
+    var listHeight = hostHeight > 0
+      ? MailLayoutClamp.ListHeight(layout.ResolvedListHeight(), hostHeight)
+      : layout.ResolvedListHeight();
+    grid.RowDefinitions[row].Height = new GridLength(listHeight);
   }
 
   public void Capture(LayoutSettings layout) {
     if (IsWide()) {
-      var width = Measure(horizontal: true);
-
-      if (width >= 220)
-        layout.ListWidth = width;
-
+      // Reading width is captured by MailGridOriginator from the reading pane.
       return;
     }
 
     var height = Measure(horizontal: false);
 
-    if (height >= 120)
-      layout.ListHeight = height;
+    if (height >= 120) {
+      var host = MailLayoutClamp.ContentViewport(_view).Height;
+      layout.ListHeight = host > 0
+        ? MailLayoutClamp.ListHeight(height, host)
+        : Math.Min(height, 2000);
+    }
   }
 
   private bool IsWide() =>
@@ -251,10 +497,9 @@ internal sealed class MessageGridOriginator : ILayoutOriginator {
   public bool DeferSave => _restoreSortPending > 0;
 
   public void Attach(Action changed) {
-    _grid.LayoutUpdated += (_, _) => {
-      TryApplyPendingSort();
-      changed();
-    };
+    _grid.LayoutUpdated += (_, _) => TryApplyPendingSort();
+    // Column width capture on SizeChanged only - not every row bind.
+    _grid.SizeChanged += (_, _) => changed();
     _grid.Sorting += (_, e) => OnSorting(e, changed);
   }
 
@@ -449,9 +694,9 @@ internal sealed class MessageGridOriginator : ILayoutOriginator {
 
 internal sealed class FolderTreeOriginator : ILayoutOriginator {
   private readonly TreeView _tree;
-  private readonly ConfigurationFileService _configuration;
+  private readonly AppConfigurationService _configuration;
 
-  public FolderTreeOriginator(TreeView tree, ConfigurationFileService configuration) {
+  public FolderTreeOriginator(TreeView tree, AppConfigurationService configuration) {
     _tree = tree;
     _configuration = configuration;
   }

@@ -2,13 +2,27 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Postclient",
+            "name": "Postclient Host",
+            "type": "coreclr",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/MaksIT.PostClient/bin/Debug/net10.0/MaksIT.PostClient.dll",
+            "args": [],
+            "cwd": "${workspaceFolder}/src/MaksIT.PostClient",
+            "console": "internalConsole",
+            "stopAtEntry": false,
+            "justMyCode": true,
+            "env": {
+                "ASPNETCORE_ENVIRONMENT": "Development"
+            }
+        },
+        {
+            "name": "Postclient UI",
             "type": "coreclr",
             "request": "launch",
             "preLaunchTask": "build",
             "program": "${workspaceFolder}/src/MaksIT.PostClient.UI/bin/Debug/net10.0/MaksIT.PostClient.UI.dll",
             "args": [],
-            "cwd": "${workspaceFolder}/src/MaksIT.PostClient.UI",
+            "cwd": "${workspaceFolder}/src/MaksIT.PostClient.UI/bin/Debug/net10.0",
             "console": "internalConsole",
             "stopAtEntry": false,
             "justMyCode": true,
@@ -39,6 +53,20 @@
                         "CommunityToolkit.Mvvm.dll"
                     ]
                 }
+            }
+        }
+    ],
+    "compounds": [
+        {
+            "name": "UI + Api",
+            "configurations": [
+                "Postclient Host",
+                "Postclient UI"
+            ],
+            "preLaunchTask": "build",
+            "stopAll": true,
+            "presentation": {
+                "order": 1
             }
         }
     ]

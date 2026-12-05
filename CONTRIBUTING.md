@@ -27,7 +27,7 @@ Coverage shields in `README.md` are rewritten by **CoverageBadges**.
 
 1. Update [CHANGELOG.md](CHANGELOG.md) and bump `<Version>` in [src/Directory.Build.props](src/Directory.Build.props).
 2. Commit on `main`, tag `v{version}` on HEAD (`v1.2.3` or SemVer prerelease such as `v0.1.0-alpha.1`). GitHub marks hyphenated versions as prerelease.
-3. Run `utils\Invoke-ReleasePackage.bat`. That run publishes the portable zip (win-x64), Windows setup exe (self-contained, no .NET SDK on the PC), and Flatpak (via WSL Debian on Windows). Publishing the GitHub Release starts [macOS release assets](.github/workflows/macos-release.yml), which attaches unsigned `osx-arm64` and `osx-x64` DMGs.
+3. Run `utils\Invoke-ReleasePackage.bat`. That run publishes the portable zip (win-x64, UI + Api), Windows setup exe (self-contained, installs/starts `MaksITPostclientSync`), Flatpak client (via WSL Debian on Windows), and `postclient-api-{version}-linux-x64.tar.gz` (Api + systemd scripts). Publishing the GitHub Release starts [macOS release assets](.github/workflows/macos-release.yml), which attaches unsigned `osx-arm64` and `osx-x64` DMGs.
 
 WinGet listing is not in this repo yet: it will point at the same GitHub setup exe.
 
@@ -101,7 +101,9 @@ The app is a win-x64 desktop mail client. It does not use a camera, microphone, 
 
 ## GitHub setup exe
 
-The GitHub Windows installer stays the WiX Burn `setup.exe`. Its switches are `/quiet /norestart` (install), `/repair /quiet /norestart` (repair), and `/uninstall /quiet /norestart` (uninstall). Signing that exe for an EXE/MSI Store listing needs a Trusted Root Authenticode certificate and the Burn order: payload PEs, then the MSI, then `wix burn detach` / sign the engine / `wix burn reattach` / sign `setup.exe` ([WiX signing](https://docs.firegiant.com/wix/tools/signing/)).
+The GitHub Windows installer stays the WiX Burn `setup.exe`. Its switches are `/quiet /norestart` (install), `/repair /quiet /norestart` (repair), and `/uninstall /quiet /norestart` (uninstall). Install/repair register and start the Api Windows service; uninstall removes the service registration but leaves `%ProgramData%\MaksIT\Postclient` intact. Signing that exe for an EXE/MSI Store listing needs a Trusted Root Authenticode certificate and the Burn order: payload PEs, then the MSI, then `wix burn detach` / sign the engine / `wix burn reattach` / sign `setup.exe` ([WiX signing](https://docs.firegiant.com/wix/tools/signing/)).
+
+Linux Api host (not Flatpak): release asset `postclient-api-{version}-linux-x64.tar.gz`. After extract: `sudo ./install.sh`, `sudo ./upgrade.sh`, or `sudo ./uninstall.sh` (preserves `/var/lib/maksit/postclient`). Api also accepts `--install-service` / `--upgrade-service` / `--uninstall-service` for scripted installs.
 
 ## Commit format
 

@@ -104,91 +104,202 @@ public static class EasyMigration {
     }
   }
 
-  /// <summary>True when the folders already hold mail, accounts, or secrets.</summary>
+  /// <summary>
+  /// Reads the bundle kind after decrypt. Wrong passphrase leaves disk unchanged.
+  /// </summary>
+  public static Result<MigrationKind> PeekKind(string bundleFile, string passphrase) {
+    if (string.IsNullOrWhiteSpace(passphrase))
+      return Result<MigrationKind>.BadRequest(default, "Passphrase is required.");
+    if (string.IsNullOrWhiteSpace(bundleFile) || !File.Exists(bundleFile))
+      return Result<MigrationKind>.BadRequest(default, "Bundle file is required.");
+
+    var temp = Directory.CreateTempSubdirectory("postclient-bundle-");
+    try {
+      var zip = Path.Combine(temp.FullName, "plain.zip");
+      BundleCipher.Decrypt(bundleFile, zip, passphrase);
+      var extracted = Path.Combine(temp.FullName, "out");
+      Directory.CreateDirectory(extracted);
+      Extract(zip, extracted);
+      var read = ReadManifest(extracted);
+      if (!read.IsSuccess || read.Value is null)
+        return Result<MigrationKind>.BadRequest(default, string.Join(" ", read.Messages));
+      return Result<MigrationKind>.Ok(EffectiveKind(read.Value));
+    }
+    catch (CryptographicException) {
+      return Result<MigrationKind>.Unauthorized(default, WrongPassphrase);
+    }
+    catch (InvalidDataException ex) {
+      return Result<MigrationKind>.BadRequest(default, ex.Message);
+    }
+    catch (Exception ex) {
+      return Result<MigrationKind>.UnprocessableEntity(default, ex.Message);
+    }
+    finally {
+      TryDeleteTree(temp.FullName);
+    }
+  }
+
+  /// <summary>Layout for packing or restoring a given kind on this PC.</summary>
+  public static MigrationLayout LayoutFor(MigrationKind kind) =>
+    kind switch {
+      MigrationKind.Client => MigrationLayout.Client(),
+      MigrationKind.Server => MigrationLayout.Server(),
+      _ => MigrationLayout.Local()
+    };
+
+  /// <summary>True when the folders already hold mail, accounts, or secrets for this kind.</summary>
   public static bool HasExistingData(MigrationLayout layout) {
     ArgumentNullException.ThrowIfNull(layout);
-    if (File.Exists(Path.Combine(layout.ConfigDirectory, "secrets.bin")))
-      return true;
-    if (File.Exists(Path.Combine(layout.DataDirectory, "mail.db")))
-      return true;
-    if (File.Exists(Path.Combine(layout.DataDirectory, "spam.db")))
-      return true;
-    if (HasEntries(Path.Combine(layout.DataDirectory, "accounts")))
-      return true;
-    if (HasEntries(Path.Combine(layout.DataDirectory, "stores")))
-      return true;
-    if (HasEntries(Path.Combine(layout.DataDirectory, "objects")))
-      return true;
-    if (HasEntries(Path.Combine(layout.SharedDirectory, "accounts")))
-      return true;
-    if (File.Exists(Path.Combine(layout.SharedDirectory, "service-secrets.bin")))
-      return true;
-    return SettingsHaveMailboxes(Path.Combine(layout.ConfigDirectory, "settings.json"));
+    if (layout.IncludesClient) {
+      if (File.Exists(Path.Combine(layout.ConfigDirectory, "secrets.bin")))
+        return true;
+      if (File.Exists(Path.Combine(layout.DataDirectory, "mail.db")))
+        return true;
+      if (File.Exists(Path.Combine(layout.DataDirectory, "spam.db")))
+        return true;
+      if (HasEntries(Path.Combine(layout.DataDirectory, "accounts")))
+        return true;
+      if (HasEntries(Path.Combine(layout.DataDirectory, "stores")))
+        return true;
+      if (HasEntries(Path.Combine(layout.DataDirectory, "objects")))
+        return true;
+      if (SettingsHaveMailboxes(Path.Combine(layout.ConfigDirectory, "settings.json")))
+        return true;
+    }
+
+    if (layout.IncludesServer) {
+      if (HasEntries(Path.Combine(layout.SharedDirectory, "accounts")))
+        return true;
+      if (File.Exists(Path.Combine(layout.SharedDirectory, "service-secrets.bin")))
+        return true;
+      if (File.Exists(Path.Combine(layout.SharedDirectory, "configuration.json")))
+        return true;
+      if (File.Exists(Path.Combine(layout.SharedDirectory, "connection.json")))
+        return true;
+      if (HasEntries(Path.Combine(layout.SharedDirectory, "tls")))
+        return true;
+      if (HasEntries(Path.Combine(layout.SharedDirectory, "models")))
+        return true;
+    }
+
+    return false;
   }
 
   private static void WriteZip(string zipPath, MigrationLayout source) {
-    var config = ReadConfiguration(Path.Combine(source.ConfigDirectory, "settings.json"));
-    var external = Externals(config, source);
+    var config = source.IncludesClient
+      ? ReadConfiguration(Path.Combine(source.ConfigDirectory, "settings.json"))
+      : new Configuration();
+    var external = source.IncludesClient ? Externals(config, source) : [];
     var manifest = new BundleManifest {
-      Version = 1,
+      Version = 2,
+      Kind = source.Kind,
       ConfigRoot = Path.GetFullPath(source.ConfigDirectory),
       DataRoot = Path.GetFullPath(source.DataDirectory),
       SharedRoot = Path.GetFullPath(source.SharedDirectory),
       External = external
     };
-    var userSecrets = ReadSecrets(Path.Combine(source.ConfigDirectory, "secrets.bin"), machine: false);
-    var sharedSecrets = ReadSecrets(Path.Combine(source.SharedDirectory, "service-secrets.bin"), machine: true);
 
     using var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create);
     AddText(zip, "manifest.json", manifest.ToJson());
-    AddText(zip, "config/secrets.json", userSecrets.ToJson());
-    AddText(zip, "shared/secrets.json", sharedSecrets.ToJson());
-    AddOptionalFile(zip, Path.Combine(source.ConfigDirectory, "settings.json"), "config/settings.json");
-    AddOptionalFile(zip, Path.Combine(source.ConfigDirectory, "receipts.json"), "config/receipts.json");
-    AddDatabase(zip, source.DataDirectory, "mail.db", "data");
-    AddDatabase(zip, source.DataDirectory, "spam.db", "data");
-    AddDirectory(zip, Path.Combine(source.DataDirectory, "accounts"), "data/accounts");
-    AddDirectory(zip, Path.Combine(source.DataDirectory, "stores"), "data/stores");
-    AddDirectory(zip, Path.Combine(source.DataDirectory, "objects"), "data/objects");
-    AddDirectory(zip, Path.Combine(source.SharedDirectory, "accounts"), "shared/accounts");
-    AddDirectory(zip, Path.Combine(source.SharedDirectory, "models"), "shared/models");
-    foreach (var item in external) {
-      var prefix = "external/" + item.Id;
-      if (item.IsFile)
-        AddFile(zip, item.OriginalPath, prefix + "/" + Path.GetFileName(item.OriginalPath));
-      else
-        AddDirectory(zip, item.OriginalPath, prefix);
+    if (source.IncludesClient) {
+      var userSecrets = ReadSecrets(Path.Combine(source.ConfigDirectory, "secrets.bin"), machine: false);
+      AddText(zip, "config/secrets.json", userSecrets.ToJson());
+      AddOptionalFile(zip, Path.Combine(source.ConfigDirectory, "settings.json"), "config/settings.json");
+      AddOptionalFile(zip, Path.Combine(source.ConfigDirectory, "receipts.json"), "config/receipts.json");
+      AddDatabase(zip, source.DataDirectory, "mail.db", "data");
+      AddDatabase(zip, source.DataDirectory, "spam.db", "data");
+      AddDirectory(zip, Path.Combine(source.DataDirectory, "accounts"), "data/accounts");
+      AddDirectory(zip, Path.Combine(source.DataDirectory, "stores"), "data/stores");
+      AddDirectory(zip, Path.Combine(source.DataDirectory, "objects"), "data/objects");
+      foreach (var item in external) {
+        var prefix = "external/" + item.Id;
+        if (item.IsFile)
+          AddFile(zip, item.OriginalPath, prefix + "/" + Path.GetFileName(item.OriginalPath));
+        else
+          AddDirectory(zip, item.OriginalPath, prefix);
+      }
+    }
+
+    if (source.IncludesServer) {
+      var sharedSecrets = ReadSecrets(Path.Combine(source.SharedDirectory, "service-secrets.bin"), machine: true);
+      AddText(zip, "shared/secrets.json", sharedSecrets.ToJson());
+      AddOptionalFile(zip, Path.Combine(source.SharedDirectory, "configuration.json"), "shared/configuration.json");
+      AddOptionalFile(zip, Path.Combine(source.SharedDirectory, "connection.json"), "shared/connection.json");
+      AddDirectory(zip, Path.Combine(source.SharedDirectory, "accounts"), "shared/accounts");
+      AddDirectory(zip, Path.Combine(source.SharedDirectory, "models"), "shared/models");
+      AddDirectory(zip, Path.Combine(source.SharedDirectory, "tls"), "shared/tls");
     }
   }
 
   private static Result Apply(string extracted, MigrationLayout destination) {
-    var manifestPath = Path.Combine(extracted, "manifest.json");
-    if (!File.Exists(manifestPath))
-      return Result.BadRequest("Not a Postclient bundle.");
-    var manifest = File.ReadAllText(manifestPath).ToObject<BundleManifest>();
-    if (manifest is null || manifest.Version != 1)
-      return Result.BadRequest("This bundle needs a newer Postclient.");
+    var read = ReadManifest(extracted);
+    if (!read.IsSuccess || read.Value is null)
+      return Result.BadRequest(string.Join(" ", read.Messages));
+    var manifest = read.Value;
+    var kind = EffectiveKind(manifest);
+    if (destination.Kind != MigrationKind.Both && destination.Kind != kind)
+      return Result.BadRequest("Bundle kind does not match the restore target.");
 
-    Directory.CreateDirectory(destination.ConfigDirectory);
-    Directory.CreateDirectory(destination.DataDirectory);
-    Directory.CreateDirectory(destination.SharedDirectory);
-    var writable = EnsureWritable(destination);
+    if (kind is MigrationKind.Both or MigrationKind.Client) {
+      Directory.CreateDirectory(destination.ConfigDirectory);
+      Directory.CreateDirectory(destination.DataDirectory);
+    }
+
+    if (kind is MigrationKind.Both or MigrationKind.Server)
+      Directory.CreateDirectory(destination.SharedDirectory);
+
+    var scoped = new MigrationLayout {
+      Kind = kind,
+      ConfigDirectory = destination.ConfigDirectory,
+      DataDirectory = destination.DataDirectory,
+      SharedDirectory = destination.SharedDirectory
+    };
+    var writable = EnsureWritable(scoped);
     if (!writable.IsSuccess)
       return writable;
-    ClearData(destination);
-    ClearShared(destination);
-    CopyBundleData(extracted, destination);
-    var placed = PlaceExternal(extracted, destination, manifest);
-    CopyOptional(
-      Path.Combine(extracted, "config", "settings.json"),
-      Path.Combine(destination.ConfigDirectory, "settings.json"));
-    CopyOptional(
-      Path.Combine(extracted, "config", "receipts.json"),
-      Path.Combine(destination.ConfigDirectory, "receipts.json"));
-    RewriteSettings(Path.Combine(destination.ConfigDirectory, "settings.json"), manifest, destination, placed);
-    WriteSecrets(extracted, destination);
+    if (scoped.IncludesClient)
+      ClearData(scoped);
+    if (scoped.IncludesServer)
+      ClearShared(scoped);
+    CopyBundleData(extracted, scoped);
+    var placed = scoped.IncludesClient
+      ? PlaceExternal(extracted, scoped, manifest)
+      : new Dictionary<string, string>(StringComparer.Ordinal);
+    if (scoped.IncludesClient) {
+      CopyOptional(
+        Path.Combine(extracted, "config", "settings.json"),
+        Path.Combine(scoped.ConfigDirectory, "settings.json"));
+      CopyOptional(
+        Path.Combine(extracted, "config", "receipts.json"),
+        Path.Combine(scoped.ConfigDirectory, "receipts.json"));
+      RewriteSettings(Path.Combine(scoped.ConfigDirectory, "settings.json"), manifest, scoped, placed);
+    }
+
+    if (scoped.IncludesServer) {
+      CopyOptional(
+        Path.Combine(extracted, "shared", "configuration.json"),
+        Path.Combine(scoped.SharedDirectory, "configuration.json"));
+      CopyOptional(
+        Path.Combine(extracted, "shared", "connection.json"),
+        Path.Combine(scoped.SharedDirectory, "connection.json"));
+    }
+
+    WriteSecrets(extracted, scoped);
     return Result.Ok();
   }
+
+  private static Result<BundleManifest> ReadManifest(string extracted) {
+    var manifestPath = Path.Combine(extracted, "manifest.json");
+    if (!File.Exists(manifestPath))
+      return Result<BundleManifest>.BadRequest(null, "Not a Postclient bundle.");
+    var manifest = File.ReadAllText(manifestPath).ToObject<BundleManifest>();
+    if (manifest is null || manifest.Version < 1 || manifest.Version > 2)
+      return Result<BundleManifest>.BadRequest(null, "This bundle needs a newer Postclient.");
+    return Result<BundleManifest>.Ok(manifest);
+  }
+
+  private static MigrationKind EffectiveKind(BundleManifest manifest) =>
+    manifest.Version <= 1 ? MigrationKind.Both : manifest.Kind;
 
   private static Dictionary<string, string> PlaceExternal(
     string extracted,
@@ -315,16 +426,21 @@ public static class EasyMigration {
   }
 
   private static void WriteSecrets(string extracted, MigrationLayout destination) {
-    WriteSecretFile(
-      Path.Combine(extracted, "config", "secrets.json"),
-      Path.Combine(destination.ConfigDirectory, "secrets.bin"),
-      machine: false,
-      protectShared: false);
-    WriteSecretFile(
-      Path.Combine(extracted, "shared", "secrets.json"),
-      Path.Combine(destination.SharedDirectory, "service-secrets.bin"),
-      machine: true,
-      protectShared: true);
+    if (destination.IncludesClient) {
+      WriteSecretFile(
+        Path.Combine(extracted, "config", "secrets.json"),
+        Path.Combine(destination.ConfigDirectory, "secrets.bin"),
+        machine: false,
+        protectShared: false);
+    }
+
+    if (destination.IncludesServer) {
+      WriteSecretFile(
+        Path.Combine(extracted, "shared", "secrets.json"),
+        Path.Combine(destination.SharedDirectory, "service-secrets.bin"),
+        machine: true,
+        protectShared: true);
+    }
   }
 
   private static void WriteSecretFile(string jsonPath, string destPath, bool machine, bool protectShared) {
@@ -349,41 +465,58 @@ public static class EasyMigration {
   }
 
   private static void CopyBundleData(string extracted, MigrationLayout destination) {
-    var data = Path.Combine(extracted, "data");
-    CopyDatabaseFile(data, destination.DataDirectory, "mail.db");
-    CopyDatabaseFile(data, destination.DataDirectory, "spam.db");
-    CopyDirectoryIfPresent(Path.Combine(data, "accounts"), Path.Combine(destination.DataDirectory, "accounts"));
-    CopyDirectoryIfPresent(Path.Combine(data, "stores"), Path.Combine(destination.DataDirectory, "stores"));
-    CopyDirectoryIfPresent(Path.Combine(data, "objects"), Path.Combine(destination.DataDirectory, "objects"));
-    CopyDirectoryIfPresent(
-      Path.Combine(extracted, "shared", "accounts"),
-      Path.Combine(destination.SharedDirectory, "accounts"));
-    CopyDirectoryIfPresent(
-      Path.Combine(extracted, "shared", "models"),
-      Path.Combine(destination.SharedDirectory, "models"));
+    if (destination.IncludesClient) {
+      var data = Path.Combine(extracted, "data");
+      CopyDatabaseFile(data, destination.DataDirectory, "mail.db");
+      CopyDatabaseFile(data, destination.DataDirectory, "spam.db");
+      CopyDirectoryIfPresent(Path.Combine(data, "accounts"), Path.Combine(destination.DataDirectory, "accounts"));
+      CopyDirectoryIfPresent(Path.Combine(data, "stores"), Path.Combine(destination.DataDirectory, "stores"));
+      CopyDirectoryIfPresent(Path.Combine(data, "objects"), Path.Combine(destination.DataDirectory, "objects"));
+    }
+
+    if (destination.IncludesServer) {
+      CopyDirectoryIfPresent(
+        Path.Combine(extracted, "shared", "accounts"),
+        Path.Combine(destination.SharedDirectory, "accounts"));
+      CopyDirectoryIfPresent(
+        Path.Combine(extracted, "shared", "models"),
+        Path.Combine(destination.SharedDirectory, "models"));
+      CopyDirectoryIfPresent(
+        Path.Combine(extracted, "shared", "tls"),
+        Path.Combine(destination.SharedDirectory, "tls"));
+    }
   }
 
   private static Result EnsureWritable(MigrationLayout destination) {
-    foreach (var root in new[] {
-      Path.Combine(destination.DataDirectory, "accounts"),
-      Path.Combine(destination.DataDirectory, "stores"),
-      Path.Combine(destination.DataDirectory, "objects"),
-      Path.Combine(destination.SharedDirectory, "accounts"),
-      Path.Combine(destination.SharedDirectory, "models")
-    }) {
+    var trees = new List<string>();
+    var files = new List<string>();
+    if (destination.IncludesClient) {
+      trees.Add(Path.Combine(destination.DataDirectory, "accounts"));
+      trees.Add(Path.Combine(destination.DataDirectory, "stores"));
+      trees.Add(Path.Combine(destination.DataDirectory, "objects"));
+      files.Add(Path.Combine(destination.DataDirectory, "mail.db"));
+      files.Add(Path.Combine(destination.DataDirectory, "spam.db"));
+      files.Add(Path.Combine(destination.ConfigDirectory, "settings.json"));
+      files.Add(Path.Combine(destination.ConfigDirectory, "receipts.json"));
+      files.Add(Path.Combine(destination.ConfigDirectory, "secrets.bin"));
+    }
+
+    if (destination.IncludesServer) {
+      trees.Add(Path.Combine(destination.SharedDirectory, "accounts"));
+      trees.Add(Path.Combine(destination.SharedDirectory, "models"));
+      trees.Add(Path.Combine(destination.SharedDirectory, "tls"));
+      files.Add(Path.Combine(destination.SharedDirectory, "service-secrets.bin"));
+      files.Add(Path.Combine(destination.SharedDirectory, "configuration.json"));
+      files.Add(Path.Combine(destination.SharedDirectory, "connection.json"));
+    }
+
+    foreach (var root in trees) {
       var tree = ProbeTree(root);
       if (!tree.IsSuccess)
         return tree;
     }
 
-    foreach (var file in new[] {
-      Path.Combine(destination.DataDirectory, "mail.db"),
-      Path.Combine(destination.DataDirectory, "spam.db"),
-      Path.Combine(destination.ConfigDirectory, "settings.json"),
-      Path.Combine(destination.ConfigDirectory, "receipts.json"),
-      Path.Combine(destination.ConfigDirectory, "secrets.bin"),
-      Path.Combine(destination.SharedDirectory, "service-secrets.bin")
-    }) {
+    foreach (var file in files) {
       var probed = ProbeFile(file);
       if (!probed.IsSuccess)
         return probed;
@@ -427,9 +560,12 @@ public static class EasyMigration {
   private static void ClearShared(MigrationLayout destination) {
     DeleteDirectory(Path.Combine(destination.SharedDirectory, "accounts"));
     DeleteDirectory(Path.Combine(destination.SharedDirectory, "models"));
-    var secrets = Path.Combine(destination.SharedDirectory, "service-secrets.bin");
-    if (File.Exists(secrets))
-      File.Delete(secrets);
+    DeleteDirectory(Path.Combine(destination.SharedDirectory, "tls"));
+    foreach (var name in new[] { "service-secrets.bin", "configuration.json", "connection.json" }) {
+      var path = Path.Combine(destination.SharedDirectory, name);
+      if (File.Exists(path))
+        File.Delete(path);
+    }
   }
 
   private static void AddDatabase(ZipArchive zip, string directory, string name, string prefix) {
@@ -669,6 +805,8 @@ public static class EasyMigration {
 
 internal sealed class BundleManifest {
   public int Version { get; set; } = 1;
+
+  public MigrationKind Kind { get; set; } = MigrationKind.Both;
 
   public string ConfigRoot { get; set; } = "";
 

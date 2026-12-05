@@ -15,7 +15,9 @@ public class AppInfoTests {
     Assert.Equal("support@maks-it.com", AppInfo.Support.Address);
     Assert.Equal("mailto:support@maks-it.com", AppInfo.Support.Uri);
     Assert.Equal("https://maks-it.com", AppInfo.SiteUri);
-    Assert.Equal("Desktop mail client for PEC, REM, and IMAP. Mail stays on this PC.", AppInfo.Summary);
+    Assert.Equal(
+      "Desktop mail client for PEC, REM, and IMAP. Local stores stay in this profile; server mailboxes sync through the Postclient Api on this machine.",
+      AppInfo.Summary);
     Assert.Contains(DateTime.UtcNow.Year.ToString(), AppInfo.Copyright, StringComparison.Ordinal);
   }
 }
@@ -196,6 +198,17 @@ public class MessageTextTests {
   }
 
   [Fact]
+  public void StripHtml_DropsStyleAndScriptBodies() {
+    var html = "<style>#outlook a{padding:0;} .mj-column-per-100{width:100%;}</style>"
+      + "<p>Hello &amp; welcome</p><script>alert(1)</script>";
+    var text = MessageText.StripHtml(html);
+    Assert.Equal("Hello & welcome", text);
+    Assert.DoesNotContain("outlook", text, StringComparison.OrdinalIgnoreCase);
+    Assert.DoesNotContain("mj-column", text, StringComparison.OrdinalIgnoreCase);
+    Assert.DoesNotContain("alert", text, StringComparison.OrdinalIgnoreCase);
+  }
+
+  [Fact]
   public void StripHtml_Empty() {
     Assert.Equal("", MessageText.StripHtml("  "));
   }
@@ -326,6 +339,45 @@ public class MailFolderLayoutTests {
     Assert.False(MailFolderLayout.Pec.HideVirtualFolders);
     Assert.True(MailFolderLayout.Gmail.PreferGmailSystemPaths);
     Assert.False(MailFolderLayout.Pec.PreferGmailSystemPaths);
+    Assert.True(MailFolderLayout.Gmail.SupportsNestedFolders);
+    Assert.True(MailFolderLayout.Imap.SupportsNestedFolders);
+    Assert.True(MailFolderLayout.Store.SupportsNestedFolders);
+  }
+}
+
+
+public class MailFolderNestingTests {
+  [Fact]
+  public void FlatMailbox_AllNoInferiors_DisallowsNested() {
+    var folders = new[] {
+      ("INBOX", '/', false),
+      ("Archive", '/', false),
+      ("Clients", '/', false)
+    };
+    Assert.False(MailFolderNesting.MailboxAllowsNested(MailFolderLayout.Imap, folders));
+    Assert.True(MailFolderNesting.ShowNewFolder(true, false, false, null, null, true));
+    Assert.False(MailFolderNesting.ShowNewFolder(
+      false, false, false, "Clients", "Clients", false));
+    Assert.Null(MailFolderNesting.CreateParent(false, false, "Clients", "Clients", false));
+  }
+
+  [Fact]
+  public void NestedMailbox_OffersNewFolderOnCustomParents() {
+    var folders = new[] {
+      ("INBOX", '/', true),
+      ("Clients", '/', true),
+      ("Clients/2024", '/', true)
+    };
+    Assert.True(MailFolderNesting.MailboxAllowsNested(MailFolderLayout.Gmail, folders));
+    Assert.True(MailFolderNesting.ShowNewFolder(true, false, true, null, null, true));
+    Assert.True(MailFolderNesting.ShowNewFolder(
+      false, false, true, "Clients", "Clients", true));
+    Assert.False(MailFolderNesting.ShowNewFolder(
+      false, false, true, "Inbox", "INBOX", true));
+    Assert.Equal(
+      "Clients",
+      MailFolderNesting.CreateParent(false, true, "Clients", "Clients", true));
+    Assert.Null(MailFolderNesting.CreateParent(true, true, "Clients", "Clients", true));
   }
 }
 
@@ -537,6 +589,53 @@ public class MailFolderStatsTests {
     Assert.Equal("Inbox  ·  42 items, 7 unread", MailFolderStats.Line("Inbox", 42, 7));
     Assert.Equal("Sent  ·  8 shown of 100 items, 3 unread", MailFolderStats.Line("Sent", 100, 3, 8));
   }
+
+  [Fact]
+  public void TryResolveOpenedCounts_PrefersArchive() {
+    Assert.True(MailFolderStats.TryResolveOpenedCounts(10, 3, 0, 0, false, out var total, out var unread));
+    Assert.Equal(10, total);
+    Assert.Equal(3, unread);
+  }
+
+  [Fact]
+  public void TryResolveOpenedCounts_UsesPaintWhenArchiveEmpty() {
+    Assert.True(MailFolderStats.TryResolveOpenedCounts(0, 0, 4, 2, false, out var total, out var unread));
+    Assert.Equal(4, total);
+    Assert.Equal(2, unread);
+  }
+
+  [Fact]
+  public void TryResolveOpenedCounts_KeepsPreviousWhenBothEmptyMidOpen() {
+    Assert.False(MailFolderStats.TryResolveOpenedCounts(0, 0, 0, 0, false, out _, out _));
+  }
+
+  [Fact]
+  public void TryResolveOpenedCounts_ClearsWhenConfirmEmpty() {
+    Assert.True(MailFolderStats.TryResolveOpenedCounts(0, 0, 0, 0, true, out var total, out var unread));
+    Assert.Equal(0, total);
+    Assert.Equal(0, unread);
+  }
+
+  [Fact]
+  public void ResolveListedCounts_PrefersArchiveMail() {
+    var resolved = MailFolderStats.ResolveListedCounts(9, 4, 10, 3, archiveAuthoritative: false);
+    Assert.Equal(10, resolved.Total);
+    Assert.Equal(3, resolved.Unread);
+  }
+
+  [Fact]
+  public void ResolveListedCounts_KeepsStatusWhenArchiveEmptyAndNotAuthoritative() {
+    var resolved = MailFolderStats.ResolveListedCounts(9, 4, 0, 0, archiveAuthoritative: false);
+    Assert.Equal(9, resolved.Total);
+    Assert.Equal(4, resolved.Unread);
+  }
+
+  [Fact]
+  public void ResolveListedCounts_ZerosWhenArchiveAuthoritativeAndEmpty() {
+    var resolved = MailFolderStats.ResolveListedCounts(9, 4, 0, 0, archiveAuthoritative: true);
+    Assert.Equal(0, resolved.Total);
+    Assert.Equal(0, resolved.Unread);
+  }
 }
 
 
@@ -634,9 +733,40 @@ public class UiCopyPlainTests {
 
 public class MailboxAccountTests {
   [Fact]
-  public void Label_PrefersDisplayName() {
-    var box = new MailboxAccount { DisplayName = "Studio", Address = "a@b.it" };
-    Assert.Equal("Studio", box.Label);
+  public void Label_AppendsAddressDomain() {
+    var gmail = new MailboxAccount {
+      DisplayName = "Maksym Sadovnychyy",
+      Address = "maksym.sadovnychyy@gmail.com",
+      Provider = MailProvider.Gmail
+    };
+    Assert.Equal("Maksym Sadovnychyy (on gmail.com)", gmail.Label);
+    Assert.Equal("Maksym Sadovnychyy", gmail.SenderName);
+    Assert.Equal("Studio (on b.it)", new MailboxAccount {
+      DisplayName = "Studio",
+      Address = "a@b.it",
+      Provider = MailProvider.Imap
+    }.Label);
+    Assert.Equal("Mail", new MailboxAccount {
+      DisplayName = "Mail",
+      Address = "",
+      Provider = MailProvider.Store,
+      StorePath = @"C:\stores\Mail"
+    }.Label);
+  }
+
+  [Fact]
+  public void SenderName_StripsLegacyProviderSuffix() {
+    var gmail = new MailboxAccount {
+      DisplayName = "Maksym Sadovnychyy (Gmail)",
+      Address = "maksym.sadovnychyy@gmail.com",
+      Provider = MailProvider.Gmail
+    };
+    Assert.Equal("Maksym Sadovnychyy", gmail.SenderName);
+    Assert.Equal("Maksym Sadovnychyy (on gmail.com)", gmail.Label);
+    Assert.Equal("", new MailboxAccount {
+      DisplayName = "maksym.sadovnychyy@gmail.com",
+      Address = "maksym.sadovnychyy@gmail.com"
+    }.SenderName);
   }
 }
 
@@ -816,6 +946,7 @@ public class UiCopyTests {
     Assert.Equal("Bozze", copy.Drafts);
     Assert.Equal("Cestino", copy.Trash);
     Assert.Equal("Scarica messaggi", copy.GetMessages);
+    Assert.Equal("Sync già in corso sull’Api…", copy.SyncAlreadyRunning);
   }
 
   [Fact]
@@ -942,6 +1073,57 @@ public class LayeredSecretStoreTests {
       Assert.True(layered.Put(FileSecretStore.MailboxKey("box"), "new").IsSuccess);
       Assert.Equal("new", shared.Get(FileSecretStore.MailboxKey("box")).Value);
       Assert.Equal("new", user.Get(FileSecretStore.MailboxKey("box")).Value);
+    }
+    finally {
+      Environment.SetEnvironmentVariable(SharedMailPaths.Env, previous);
+      if (Directory.Exists(root))
+        Directory.Delete(root, recursive: true);
+      if (File.Exists(userPath))
+        File.Delete(userPath);
+    }
+  }
+
+  [Fact]
+  public void GetPrefersSharedOauthOverStaleUser() {
+    var previous = Environment.GetEnvironmentVariable(SharedMailPaths.Env);
+    var root = Path.Combine(Path.GetTempPath(), "postclient-layered-oauth-" + Guid.NewGuid().ToString("N"));
+    Environment.SetEnvironmentVariable(SharedMailPaths.Env, root);
+    var userPath = Path.Combine(Path.GetTempPath(), "postclient-user-oauth-" + Guid.NewGuid().ToString("N") + ".bin");
+    try {
+      var user = new FileSecretStore(userPath);
+      var shared = new SharedSecretStore();
+      var layered = new LayeredSecretStore(user, shared);
+      Assert.True(user.Put(FileSecretStore.OAuthKey("box"), "stale-refresh").IsSuccess);
+      Assert.True(shared.Put(FileSecretStore.OAuthKey("box"), "rotated-refresh").IsSuccess);
+      Assert.Equal("rotated-refresh", layered.Get(FileSecretStore.OAuthKey("box")).Value);
+      Assert.Equal("stale-refresh", user.Get(FileSecretStore.OAuthKey("box")).Value);
+    }
+    finally {
+      Environment.SetEnvironmentVariable(SharedMailPaths.Env, previous);
+      if (Directory.Exists(root))
+        Directory.Delete(root, recursive: true);
+      if (File.Exists(userPath))
+        File.Delete(userPath);
+    }
+  }
+
+  [Fact]
+  public void PublishMailbox_DoesNotClobberSharedOauthWithStaleUser() {
+    var previous = Environment.GetEnvironmentVariable(SharedMailPaths.Env);
+    var root = Path.Combine(Path.GetTempPath(), "postclient-publish-oauth-" + Guid.NewGuid().ToString("N"));
+    Environment.SetEnvironmentVariable(SharedMailPaths.Env, root);
+    var userPath = Path.Combine(Path.GetTempPath(), "postclient-user-publish-oauth-" + Guid.NewGuid().ToString("N") + ".bin");
+    try {
+      var user = new FileSecretStore(userPath);
+      var shared = new SharedSecretStore();
+      Assert.True(shared.Put(FileSecretStore.OAuthKey("box"), "host-refresh").IsSuccess);
+      Assert.True(user.Put(FileSecretStore.OAuthKey("box"), "stale-refresh").IsSuccess);
+      Assert.True(user.Put(FileSecretStore.MailboxKey("box"), "pw").IsSuccess);
+      Assert.True(SharedSecretStore.PublishMailbox(user, "box").IsSuccess);
+      Assert.Equal("host-refresh", shared.Get(FileSecretStore.OAuthKey("box")).Value);
+      Assert.Equal("pw", shared.Get(FileSecretStore.MailboxKey("box")).Value);
+      Assert.Null(user.Get(FileSecretStore.OAuthKey("box")).Value);
+      Assert.Null(user.Get(FileSecretStore.MailboxKey("box")).Value);
     }
     finally {
       Environment.SetEnvironmentVariable(SharedMailPaths.Env, previous);
@@ -1130,6 +1312,17 @@ public class ConfigurationFileServiceTests {
     finally {
       Directory.Delete(dir, true);
     }
+  }
+
+  [Fact]
+  public void LayoutSettings_Normalize_ResetsCorruptListHeight() {
+    var layout = new LayoutSettings {
+      WindowHeight = 1106,
+      ListHeight = 44991
+    };
+    layout.Normalize();
+    Assert.Equal(LayoutSettings.DefaultListHeight, layout.ListHeight);
+    Assert.Equal(LayoutSettings.DefaultListHeight, layout.ResolvedListHeight());
   }
 
   [Fact]

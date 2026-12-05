@@ -50,30 +50,31 @@ public class MailSecurityTests {
 
 public class MailSessionFactoryTests {
   [Fact]
-  public void Create_ImapByDefault() {
-    var session = new MailSessionFactory(new FakeMailAuth()).Create(new MailboxAccount());
-    Assert.IsType<ImapMailSession>(session);
-  }
-
-  [Fact]
-  public void Create_Pop3WhenAsked() {
-    var session = new MailSessionFactory(new FakeMailAuth()).Create(
-      new MailboxAccount { IncomingProtocol = MailProtocol.Pop3 });
-    Assert.IsType<Pop3MailSession>(session);
+  public void Create_ServerMailbox_Throws() {
+    var factory = new LocalMailSessionFactory(new FakeMailAuth());
+    Assert.Throws<InvalidOperationException>(() => factory.Create(new MailboxAccount()));
+    Assert.Throws<InvalidOperationException>(() => factory.Create(
+      new MailboxAccount { IncomingProtocol = MailProtocol.Pop3 }));
   }
 
   [Fact]
   public void Create_PstStore() {
-    var session = new MailSessionFactory(new FakeMailAuth()).Create(
+    var session = new LocalMailSessionFactory(new FakeMailAuth()).Create(
       new MailboxAccount { IncomingProtocol = MailProtocol.Pst, Provider = MailProvider.Pst });
     Assert.IsType<PstMailSession>(session);
   }
 
   [Fact]
   public void Create_LocalStore() {
-    var session = new MailSessionFactory(new FakeMailAuth()).Create(
+    var session = new LocalMailSessionFactory(new FakeMailAuth()).Create(
       new MailboxAccount { IncomingProtocol = MailProtocol.Store, Provider = MailProvider.Store });
     Assert.IsType<LocalStoreSession>(session);
+  }
+
+  [Fact]
+  public void RemoteFactory_CreatesImap() {
+    var session = new RemoteMailSessionFactory(new FakeMailAuth()).Create(new MailboxAccount());
+    Assert.IsType<ImapMailSession>(session);
   }
 }
 

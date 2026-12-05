@@ -6,6 +6,81 @@ The format follows [Keep a Changelog](https://keepachangelog.com/) and [Semantic
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-05
+
+### Changed
+
+- Bump shared desktop deps; patch release.
+
+
+### Security
+- Junk / meaning AI stays embedding-only (no instruction-following LLM). Mail bodies are opaque data via `MailAiPolicy`; similarity may hint or remember soft examples, but never move, delete, send, or create rules without an explicit user action. `WrapForGeneration` is ready if a generative path is added later.
+
+### Added
+- Host Api listen port is chosen at provision (WiX deferred `--provision-connection` before service start; Linux `install.sh` auto or `--port N`). Writes `connection.json` + `pairing.txt` and a durable Api key. Client **Settings -> Connection…** shows the active port (read-only), Detect/paste pairing, and stores the user Api key; Bearer auth on `/api/*`. Uniform on Windows and Linux.
+- Windows setup exe: install **Client**, **Server** (Api Windows service), or both (default both). Silent: `InstallClient=1|0` and `InstallServer=1|0`. MSIX builds matching role packages (`postclient-{version}.msix`, `-client`, `-server`); Store upload stays the full (both) package. The Windows service is registered only by the setup exe, not by MSIX.
+- Engine DDD archive stack: `Domain/` / `DomainServices/` / `Persistence/` (linq2db.SQLite + FluentMapping `Dto`) / `QueryServices` on existing per-mailbox `mail.db` files. `IMailArchivePersistenceService`, `IMailArchiveQueryService`, and `IMailArchiveDomainService` replace Shared SQLite access.
+
+### Changed
+- Api host aligned to Vault WebAPI spine: Controllers + host `Services/` + `Result.ToActionResult()` (no Minimal APIs). Contracts inherit `RequestModelBase` / `ResponseModelBase`; multi-step updates (auth complete, mailbox upsert, rules put, message move) use `LocalSagaBuilder`. Client uses `MaksIT.Results` `FromHttpResponseAsync` end-to-end (RFC 7807 ProblemDetails); pairing middleware errors match that shape.
+- Shared Windows PC (setup exe): local folder stores and their rules/retention live only in each user's `%LocalAppData%\MaksIT\Postclient` (`settings.json`); server mailboxes stay on the machine Api store. Other users' local-store rows left on `configuration.json` are preserved and not shown. Pairing remains Detect/paste per profile (same machine Api key). Server mailboxes are still visible to every paired Windows user until a later ACL slice.
+- **Settings -> Connection…** probes the Api on open (and via **Test connection**): shows connected / unreachable / rejected key, not only paired vs unpaired.
+- Meaning-index **Device** is **CPU** or **GPU** only (no Auto); default and legacy `auto` normalize to CPU for both client and server.
+- **Indices** spam marks (list / not-spam / delete) work for Server scope the same way as Client, filtered to server vs local mailboxes.
+- **Settings -> Indices…** uses one window with the same Server/Client scope combo as Rules/Retention, and the same client-style controls for both scopes (server rebuild/sanitize asks the Api for a sync/index pass). On the same PC as the Api, client meaning index cannot take the GPU (Api preferred).
+- Removed **Help -> Check for updates…** (GitHub self-update). Microsoft Store notifies and installs updates; other channels use their package manager or a new download from Releases.
+- Mailbox sidebar titles use the address domain (`Name (on gmail.com)`) instead of the provider brand (`Name (Gmail)`).
+- Mail archive SQL left Shared: UI, Client, and Api host use Engine `MailArchiveCatalog` (implements persist + query ports). Shared keeps path helpers only (`MailArchiveLayout`, store sidecars, sent-receipt files). Legacy single-file `mail.db` split lives in Engine `LegacyArchiveUpgrade`.
+- Split former `MaksIT.PostClient.Api` into Vault-style projects: host `MaksIT.PostClient` (ships as `MaksIT.PostClient.exe`), `MaksIT.PostClient.Engine` (remote mail/sync/auth/search), and `MaksIT.PostClient.Contracts` (HTTP wire DTOs). Client remains HTTP SDK + local UI helpers. Windows service name stays `MaksITPostclientSync`; upgrade refreshes the service ImagePath to the new exe.
+- IMAP/SMTP/POP3 for server mailboxes runs only on the Postclient host (`MailHostOperations` + `MailSyncEngine` in Engine). The desktop UI opens a `ServerMailSession` (shared archive + Api commands); local PST/store archives stay on the client.
+- File menu: import / move / export archive require a local store.
+- Rules, Retention, and Indices windows switch Server (Api) vs Client (local archives): server policy/indexing lives on the Api machine store; client policy/indexing stays in this profile. Desktop RAG indexes local stores only; Api RAG indexes server mailboxes only.
+- Same-machine UI+Api: detect loopback Api via `connection.json`; client Auto meaning index stays on CPU and a Global DirectML lease stops UI and Api from both pinning the GPU.
+- Rules, Retention, and Indices show a shared Api placement banner (this PC / remote URL / missing connection). Server scope labels and meaning-index Device hints adapt so local GPU sharing vs remote host GPU is explicit.
+- Easy Migration splits client vs server bundles: **Create client bundle...** packs local archives and this profile; **Create server bundle...** packs the Api machine store (`configuration.json`, accounts, secrets, TLS). **Open bundle...** detects the kind from the passphrase-locked manifest. Legacy full bundles still restore both.
+
+### Fixed
+- Mark as spam / same-mailbox moves keep the message in the local archive under Junk (or the destination folder) instead of deleting the archive row so the mail appeared to vanish until the next sync.
+- Server Indices / Retention / Rules no longer get wiped while Api sync runs: mailbox flag writes reload from disk first, and retention policy is refreshed before the retention pass. Server Semantic is not overwritten by unrelated UI Save calls.
+- Client/server split leftovers: removed Shared SQL archive types and UI `MailSyncHost`/`MailSyncWorker` from the tree; desktop `LocalMailSessionFactory` only opens Store/PST (server mail uses `ServerMailSession`); removing a server mailbox no longer wipes ProgramData Hub tokens from the UI; dead UI `KickSyncSession` path removed.
+- New local store no longer opens Account Settings in a close/reconnect loop (stack overflow / stuck dialog). Folder stores connect without a password; Account Settings no longer auto-Connects on close. Closing the UI no longer throws `ObjectDisposedException` on a disposed work `CancellationTokenSource`.
+- Status bar no longer keeps a permanent “archive is on this PC” (or Api host) idle message after folder loads.
+- Client/server follow-up cleanup: drop unused MailKit from the Client project; guard desktop `ISecretStore` so UI owns the migrated layered store; remove dead `ArchiveFiles.Hint`/`ExportTo` and Engine `--sync` switch; align README / About / `AppInfo.Summary` with profile vs Api machine store.
+- Concurrent `Scarica messaggi` / `POST /api/sync/pass` no longer queues a second full sync pass: if a pass is already running the Api returns `alreadyRunning`, requests a wake, and status exposes `passRunning` so other clients do not block on a duplicate PassCore.
+- Hub / Gmail enrolment persists on the machine Api store across restarts: UI pushes complete to Api, shared root no longer splits UI vs service, and `NeedsReauth` no longer blocks sync when Hub tokens are still present.
+- Folder-pane mailbox quota bar works again for Api-backed accounts: `GET /api/mailboxes/{id}/quota` via `MailHostOperations`, wired through `ServerMailSession`.
+- Server mailbox folder tree lists live IMAP folders from the Api (empty folders included), so New folder works again after create.
+- Desktop polls `api/sync/status` and refreshes server folder trees / the open archive view when an Api sync pass finishes.
+- Gmail/Microsoft Hub sign-in awaits Api enrolment before Connect, retries folder list, falls back to archive folders, and fetches missing message bodies through the Api.
+- New folder from Inbox on Api mailboxes: reconnect via Api if needed, never create under INBOX on Gmail-style hosts, and keep the new label visible if LIST lags.
+- Folder pane New folder follows mailbox nesting rules: one-level IMAP (`\NoInferiors` / NIL delimiter) shows New folder only on the mailbox label; nested hosts still offer it on nestable custom folders.
+
+## [0.5.1] - 2026-11-06
+
+### Added
+- Windows setup installs and starts the **MaksIT Postclient Api** Windows service (`MaksITPostclientSync`) with the UI; portable zip ships `MaksIT.PostClient.Api.exe` beside the UI.
+- Linux host package `postclient-api-{version}-linux-x64.tar.gz` with `install.sh` / `upgrade.sh` / `uninstall.sh` for the systemd Api service (Flatpak stays client-only).
+- Api CLI: `--install-service`, `--upgrade-service`, `--uninstall-service` (shared data under ProgramData / `/var/lib` is never deleted).
+
+### Changed
+- Settings no longer registers or removes background sync; the installer / host scripts own the service lifecycle.
+- Easy Migration copy points at repair/reinstall of setup or the Linux Api host package instead of a Settings toggle.
+
+### Removed
+- Legacy UI `--sync` host process (`MailSyncHost` / `MailSyncWorker`).
+
+## [0.5.0] - 2026-11-06
+
+### Added
+- **MaksIT.PostClient.Api** HTTPS host (self-signed install cert + thumbprint pin, FileZilla-like) with background sync and REST for mailboxes, folders, messages, rules, Hub OAuth complete, and sync status.
+- Machine `configuration.json` under the shared root for mailboxes, rules, and retention; per-user `settings.json` keeps layout and reading prefs.
+- One-shot migration moves user-profile server mailboxes, rules, and secrets into the shared store used by the Api.
+
+### Changed
+- Server IMAP/POP accounts always live in the shared machine folder; the Share checkbox is removed.
+- Hub mailbox token renew in sync uses per-mailbox backoff and `NeedsReauth` when refresh is revoked.
+- Background sync service registration prefers the Api executable.
+
 ## [0.4.9] - 2026-11-05
 
 ### Changed
@@ -322,3 +397,4 @@ First release of Postclient: a desktop mail client for Windows, Linux, and macOS
 - Self-contained `win-x64` portable zip and Windows setup exe, Linux Flatpak via WSL Debian (no .NET SDK on the user PC).
 - Apple-style squircle product icon (envelope glyph, MAKS.IT cyan->navy) for the exe, window chrome, tray, WiX setup, and Flatpak. Not the brand origami M.
 - Unsigned `osx-arm64` and `osx-x64` DMGs attached when a GitHub Release is published (first launch: Open from the context menu).
+

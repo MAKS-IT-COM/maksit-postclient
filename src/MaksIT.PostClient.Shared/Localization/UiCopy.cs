@@ -14,17 +14,13 @@ public sealed partial class UiCopy {
 
   public string FeaturesHint { get; init; } = "";
 
-  public string BackgroundSyncRegister { get; init; } = "";
-
-  public string BackgroundSyncRemove { get; init; } = "";
-
-  public string BackgroundSyncRegistered { get; init; } = "";
-
-  public string BackgroundSyncRemoved { get; init; } = "";
-
   public string Feature { get; init; } = "";
 
   public string SemanticSearch { get; init; } = "";
+
+  public string SemanticSearchClient { get; init; } = "";
+
+  public string SemanticSearchServer { get; init; } = "";
 
   public string SemanticSearchHint { get; init; } = "";
 
@@ -53,6 +49,8 @@ public sealed partial class UiCopy {
   public string SemanticDevice { get; init; } = "";
 
   public string SemanticDeviceAuto { get; init; } = "";
+
+  public string SemanticDeviceAutoShared { get; init; } = "";
 
   public string SemanticDeviceCpu { get; init; } = "";
 
@@ -86,9 +84,115 @@ public sealed partial class UiCopy {
 
   public string IndicesModelFolder { get; init; } = "";
 
+  public string IndicesHintServer { get; init; } = "";
+
+  public string IndicesHintClient { get; init; } = "";
+
+  public string IndicesServerStatsHint { get; init; } = "";
+
+  public string IndicesRunServerPass { get; init; } = "";
+
+  public string IndicesDeviceHintClientLocal { get; init; } = "";
+
+  public string IndicesDeviceHintClientRemote { get; init; } = "";
+
+  public string IndicesDeviceHintClientUnknown { get; init; } = "";
+
+  public string IndicesDeviceHintServerLocal { get; init; } = "";
+
+  public string IndicesDeviceHintServerRemote { get; init; } = "";
+
+  public string IndicesDeviceHintServerUnknown { get; init; } = "";
+
+  public string ApiPlacementLocal { get; init; } = "";
+
+  public string ApiPlacementRemote { get; init; } = "";
+
+  public string ApiPlacementRemoteUrl { get; init; } = "";
+
+  public string ApiPlacementUnknown { get; init; } = "";
+
+  public string ApiPlacementLocalHint { get; init; } = "";
+
+  public string ApiPlacementRemoteHint { get; init; } = "";
+
+  public string ApiPlacementUnknownHint { get; init; } = "";
+
+  public string ApiPlacementLocalUrl { get; init; } = "";
+
+  public string Connection { get; init; } = "";
+
+  public string ConnectionTitle { get; init; } = "";
+
+  public string ConnectionHint { get; init; } = "";
+
+  public string ConnectionStatusPaired { get; init; } = "";
+
+  public string ConnectionStatusUnpaired { get; init; } = "";
+
+  public string ConnectionStatusChecking { get; init; } = "";
+
+  public string ConnectionStatusConnected { get; init; } = "";
+
+  public string ConnectionStatusUnreachable { get; init; } = "";
+
+  public string ConnectionStatusAuthFailed { get; init; } = "";
+
+  public string ConnectionCheck { get; init; } = "";
+
+  public string ConnectionPort { get; init; } = "";
+
+  public string ConnectionPortUnknown { get; init; } = "";
+
+  public string ConnectionBaseUrl { get; init; } = "";
+
+  public string ConnectionThumbprint { get; init; } = "";
+
+  public string ConnectionApiKey { get; init; } = "";
+
+  public string ConnectionApiKeyHint { get; init; } = "";
+
+  public string ConnectionPairingPaste { get; init; } = "";
+
+  public string ConnectionPairingPasteHint { get; init; } = "";
+
+  public string ConnectionDetect { get; init; } = "";
+
+  public string ConnectionApply { get; init; } = "";
+
+  public string ConnectionDetectOk { get; init; } = "";
+
+  public string ConnectionDetectFailed { get; init; } = "";
+
+  public string ConnectionApplyOk { get; init; } = "";
+
+  public string ConnectionApplyFailed { get; init; } = "";
+
+  public string ConnectionApplyNeedKey { get; init; } = "";
+
+  public string ConnectionApplyNeedDetect { get; init; } = "";
+
+  public string ApiPortStatus { get; init; } = "";
+
   public string Rules { get; init; } = "";
 
   public string RulesHint { get; init; } = "";
+
+  public string RulesScopeLabel { get; init; } = "";
+
+  public string RulesScopeServer { get; init; } = "";
+
+  public string RulesScopeServerLocal { get; init; } = "";
+
+  public string RulesScopeServerRemote { get; init; } = "";
+
+  public string RulesScopeClient { get; init; } = "";
+
+  public string RulesHintServer { get; init; } = "";
+
+  public string RulesHintClient { get; init; } = "";
+
+  public string LocalArchiveOnly { get; init; } = "";
 
   public string Language { get; init; } = "";
 
@@ -145,6 +249,10 @@ public sealed partial class UiCopy {
   public string Retention { get; init; } = "";
 
   public string RetentionHint { get; init; } = "";
+
+  public string RetentionHintServer { get; init; } = "";
+
+  public string RetentionHintClient { get; init; } = "";
 
   public string RetentionDays { get; init; } = "";
 
@@ -206,11 +314,15 @@ public sealed partial class UiCopy {
 
   public string EasyMigration { get; init; } = "";
 
-  public string CreateBundle { get; init; } = "";
+  public string CreateClientBundle { get; init; } = "";
+
+  public string CreateServerBundle { get; init; } = "";
 
   public string OpenBundle { get; init; } = "";
 
-  public string EasyMigrationPassphrase { get; init; } = "";
+  public string EasyMigrationPassphraseClient { get; init; } = "";
+
+  public string EasyMigrationPassphraseServer { get; init; } = "";
 
   public string EasyMigrationUnlock { get; init; } = "";
 
@@ -220,9 +332,17 @@ public sealed partial class UiCopy {
 
   public string EasyMigrationPassphraseMismatch { get; init; } = "";
 
+  public string EasyMigrationReplaceClient { get; init; } = "";
+
+  public string EasyMigrationReplaceServer { get; init; } = "";
+
   public string EasyMigrationReplace { get; init; } = "";
 
   public string EasyMigrationCreated { get; init; } = "";
+
+  public string EasyMigrationRestoredClient { get; init; } = "";
+
+  public string EasyMigrationRestoredServer { get; init; } = "";
 
   public string EasyMigrationRestored { get; init; } = "";
 
@@ -238,8 +358,6 @@ public sealed partial class UiCopy {
 
   public string About { get; init; } = "";
 
-  public string CheckUpdates { get; init; } = "";
-
   public string AboutVersion { get; init; } = "";
 
   public string AboutCredits { get; init; } = "";
@@ -253,24 +371,6 @@ public sealed partial class UiCopy {
   public string AboutLicense { get; init; } = "";
 
   public string AboutBlurb { get; init; } = "";
-
-  public string UpdateChecking { get; init; } = "";
-
-  public string UpdateDownloading { get; init; } = "";
-
-  public string UpdateLatest { get; init; } = "";
-
-  public string UpdateAvailable { get; init; } = "";
-
-  public string UpdateDownload { get; init; } = "";
-
-  public string UpdateOpenPage { get; init; } = "";
-
-  public string UpdateNoAsset { get; init; } = "";
-
-  public string UpdateNone { get; init; } = "";
-
-  public string UpdateFailed { get; init; } = "";
 
   public string UnwrapEnvelope { get; init; } = "";
 
@@ -432,6 +532,10 @@ public sealed partial class UiCopy {
 
   public string SignInMicrosoft { get; init; } = "";
 
+  public string MailboxNeedsReauth { get; init; } = "";
+
+  public string MailboxNeedsReauthTip { get; init; } = "";
+
   public string PasswordKeep { get; init; } = "";
 
   public string IncomingHost { get; init; } = "";
@@ -488,8 +592,6 @@ public sealed partial class UiCopy {
 
   public string IndexingMeaningReadyCount { get; init; } = "";
 
-  public string ArchiveHint { get; init; } = "";
-
   public string AddMailboxThenGet { get; init; } = "";
 
   public string SecurityAuto { get; init; } = "";
@@ -501,6 +603,8 @@ public sealed partial class UiCopy {
   public string Connecting { get; init; } = "";
 
   public string GettingMessages { get; init; } = "";
+
+  public string SyncAlreadyRunning { get; init; } = "";
 
   public string OpeningFolder { get; init; } = "";
 
@@ -543,6 +647,8 @@ public sealed partial class UiCopy {
   public string CannotDeleteSystemFolder { get; init; } = "";
 
   public string CannotMoveSystemFolder { get; init; } = "";
+
+  public string CannotCreateFolderHere { get; init; } = "";
 
   public string FolderCreated { get; init; } = "";
 
@@ -622,6 +728,12 @@ public sealed partial class UiCopy {
   public string SemanticSearchTitle =>
     Plain(SemanticSearch);
 
+  public string SemanticSearchTitleClient =>
+    Plain(SemanticSearchClient);
+
+  public string SemanticSearchTitleServer =>
+    Plain(SemanticSearchServer);
+
   public string AccountSettingsTitle =>
     Plain(AccountSettings);
 
@@ -678,9 +790,6 @@ public sealed partial class UiCopy {
   public string IndexScan(string folder) =>
     string.Format(IndexingScan, folder);
 
-  public string ArchivePathHint(string path) =>
-    string.Format(ArchiveHint, path);
-
   private static UiCopy English() =>
     new() {
       File = "_File",
@@ -690,17 +799,15 @@ public sealed partial class UiCopy {
       Help = "_Help",
       Logs = "_Logs",
       Features = "_Features…",
-      BackgroundSyncRegister = "Background _sync for this account…",
-      BackgroundSyncRemove = "Stop background _sync…",
-      BackgroundSyncRegistered = "Background sync is a service on this PC. It starts at boot and syncs every mailbox with nobody signed in.",
-      BackgroundSyncRemoved = "Background sync was removed for this account.",
       FeaturesHint = "Certified-mail packs only. Ordinary mail (IMAP/POP3, search, labels, imports) stays on. Header checkboxes turn a whole country on or off. Italy is PEC and FatturaPA; Europe is eIDAS REM. France, Germany, Spain, and Switzerland add operator evidence labels — those networks are usually not IMAP.",
       Feature = "Feature",
       SemanticSearch = "_Indices…",
-      SemanticSearchHint = "Keyword index (FTS) and optional meaning index (RAG) on this PC. EmbeddingGemma 300M (~300 MB) comes from Hugging Face (onnx-community). It is not on the GitHub release. Mail never leaves the machine. Rebuild or repair if search looks wrong.",
+      SemanticSearchClient = "_Client indices…",
+      SemanticSearchServer = "_Server indices…",
+      SemanticSearchHint = "Client indexes run in this app for local archives. Server indexes run on Postclient Api.",
       SemanticSearchEnabled = "Enable meaning index (RAG)",
       SpamFilter = "Learn spam from messages I mark",
-      SpamFilterHint = "A message you mark as spam is remembered on this PC and teaches every mailbox, even after you delete it or remove the mailbox. Similar mail is only a hint. Not spam removes that memory and returns the message to Inbox. Moving mail into Junk does not teach the filter.",
+      SpamFilterHint = "A message you mark as spam is remembered and teaches mailboxes in this scope (client archives or server mailboxes), even after you delete it or remove the mailbox. Similar mail is only a hint. Not spam removes that memory and returns the message to Inbox. Moving mail into Junk does not teach the filter.",
       SpamExamples = "Spam marks",
       SpamMarks = "Spam marks…",
       SpamGone = "Message is no longer in the archive",
@@ -710,8 +817,9 @@ public sealed partial class UiCopy {
       SpamMarkedTip = "Marked as spam",
       SpamNoJunk = "There is no Junk folder on this mailbox. The mark was saved.",
       SemanticDevice = "Device",
-      SemanticDeviceAuto = "Auto",
-      SemanticDeviceCpu = "CPU",
+      SemanticDeviceAuto = "CPU",
+      SemanticDeviceAutoShared = "CPU",
+      SemanticDeviceCpu = "CPU (default)",
       SemanticDeviceGpu = "GPU (DirectML)",
       SemanticDeviceGpuOff = "GPU boost is Windows DirectML only. This PC will stay on CPU.",
       SemanticRetry = "Download model",
@@ -727,8 +835,61 @@ public sealed partial class UiCopy {
       IndicesSanitize = "Repair indices",
       IndicesSanitizeHint = "Drop leftover FTS and vector rows, and vectors from another model. Does not re-download the model.",
       IndicesModelFolder = "Model folder",
+      IndicesHintServer = "Keyword and meaning indexes for server mailboxes are built by Postclient Api during sync. Enable RAG here to store the setting in the machine config the Api reads. Run Api pass asks the service to sync and index now.",
+      IndicesHintClient = "Keyword and meaning indexes for local PST/folder stores run in this app. EmbeddingGemma 300M (~300 MB) comes from Hugging Face (onnx-community). Mail never leaves the machine.",
+      IndicesServerStatsHint = "Stats and rebuilds for server mailboxes are owned by the Api host process.",
+      IndicesRunServerPass = "Run Api pass now",
+      IndicesDeviceHintClientLocal = "Device applies to the meaning index in this app on this PC. GPU may stay unavailable when another Postclient process already holds DirectML.",
+      IndicesDeviceHintClientRemote = "Device applies to the meaning index in this app on this PC only.",
+      IndicesDeviceHintClientUnknown = "Device applies to the meaning index in this app on this PC.",
+      IndicesDeviceHintServerLocal = "Device applies to Postclient Api on this PC (machine config).",
+      IndicesDeviceHintServerRemote = "Device is stored for the remote Api host. GPU means that host's GPU, not this PC.",
+      IndicesDeviceHintServerUnknown = "Device is stored in the Api machine config once the connection is available.",
+      ApiPlacementLocal = "Postclient Api on this PC",
+      ApiPlacementRemote = "Postclient Api is remote",
+      ApiPlacementRemoteUrl = "Postclient Api is remote ({0})",
+      ApiPlacementUnknown = "Postclient Api connection not found",
+      ApiPlacementLocalHint = "Server options run on this machine. Client archives still run in this app.",
+      ApiPlacementRemoteHint = "Server options run on the Api host. Server Device/GPU applies there, not on this PC. Client archives and their GPU stay local.",
+      ApiPlacementUnknownHint = "Repair setup or the Api host package so Server vs Client options match your install.",
+      ApiPlacementLocalUrl = "Postclient Api on this PC ({0})",
+      Connection = "_Connection…",
+      ConnectionTitle = "Api connection",
+      ConnectionHint = "The Api host chooses the listen port. This window shows that port and stores the Api key for this profile. Use Detect on the same PC, or paste pairing.txt from the host install.",
+      ConnectionStatusPaired = "Paired with Postclient Api",
+      ConnectionStatusUnpaired = "Not paired with Postclient Api",
+      ConnectionStatusChecking = "Checking Api connection…",
+      ConnectionStatusConnected = "Connected — Api is reachable and the key works",
+      ConnectionStatusUnreachable = "Paired, but Api is not reachable",
+      ConnectionStatusAuthFailed = "Paired, but the Api key was rejected",
+      ConnectionCheck = "Test connection",
+      ConnectionPort = "Api port",
+      ConnectionPortUnknown = "—",
+      ConnectionBaseUrl = "Base URL",
+      ConnectionThumbprint = "Certificate",
+      ConnectionApiKey = "Api key",
+      ConnectionApiKeyHint = "Paste the host Api key",
+      ConnectionPairingPaste = "Pairing text",
+      ConnectionPairingPasteHint = "Optional: paste the full pairing.txt from the host",
+      ConnectionDetect = "Detect local Api",
+      ConnectionApply = "Apply",
+      ConnectionDetectOk = "Local Api found. Review the Api key, then Apply.",
+      ConnectionDetectFailed = "No readable local Api connection. Paste pairing text from the host install, or repair Server setup.",
+      ConnectionApplyOk = "Paired. This profile will use the Api key on every request.",
+      ConnectionApplyFailed = "Could not build the Api client from the saved pairing.",
+      ConnectionApplyNeedKey = "Enter the Api key, or paste pairing text.",
+      ConnectionApplyNeedDetect = "Detect local Api or paste pairing text so port and certificate are set.",
+      ApiPortStatus = "Api port: {0}",
       Rules = "_Rules…",
-      RulesHint = "Rules run on Get Messages, on import, and when you press Run all rules — on the mailbox you pick. A move folder can live on another mailbox, including an attached data file; the box stays red until that folder matches. Import rules… reads this app’s JSON export or Outlook’s .rwz (Rules Wizard). Export is JSON — Outlook does not read that file.",
+      RulesHint = "Choose Server or Client below. Server rules run on Postclient Api; client rules run in this app for local archives.",
+      RulesScopeLabel = "Applies to",
+      RulesScopeServer = "Server mailboxes (Api)",
+      RulesScopeServerLocal = "Server mailboxes (Api on this PC)",
+      RulesScopeServerRemote = "Server mailboxes (remote Api)",
+      RulesScopeClient = "Client archives (local stores)",
+      RulesHintServer = "These rules are stored with the Api machine config and run on Postclient Api during sync. Pick a server mailbox. A move folder can live on another server mailbox; the box stays red until that folder matches. Import/export is JSON (or Outlook .rwz on import).",
+      RulesHintClient = "These rules are stored in this profile and run in this app on import and Run all rules. Pick a local PST or folder store. A move folder can live on another local archive; the box stays red until that folder matches.",
+      LocalArchiveOnly = "Choose a local store (File → New/Attach store). Imports and local archive tools do not apply to IMAP/SMTP mailboxes — those are synced by the Api.",
       Language = "_Language",
       LanguageLabel = "Language",
       GetMessages = "Get Messages",
@@ -754,7 +915,9 @@ public sealed partial class UiCopy {
       DetachStoreDone = "Detached {0}. The folder is still on disk.",
       MoveStoreDone = "Moved store {0}.",
       Retention = "_Retention…",
-      RetentionHint = "Per folder. 0 keeps mail forever. Folder days move older messages to Trash. Trash days permanently delete, or 0 to keep Trash forever.",
+      RetentionHint = "Choose Server or Client below. Server retention runs on Postclient Api; client retention runs on local archives in this app.",
+      RetentionHintServer = "Per folder on server mailboxes. Stored with the Api machine config. 0 keeps mail forever. Folder days move older messages to Trash. Trash days permanently delete, or 0 to keep Trash forever. Run now asks the Api to process.",
+      RetentionHintClient = "Per folder on local PST/folder stores. Stored in this profile. 0 keeps mail forever. Folder days move older messages to Trash. Trash days permanently delete, or 0 to keep Trash forever. Run now processes local archives in this app.",
       RetentionDays = "Days",
       RetentionDaysBadge = "{0}d",
       RetentionAction = "When expired",
@@ -785,39 +948,35 @@ public sealed partial class UiCopy {
       OpenArchiveFolder = "Open archive folder",
       ExportArchive = "Export archive…",
       EasyMigration = "Easy Migration",
-      CreateBundle = "Create bundle…",
+      CreateClientBundle = "Create client bundle…",
+      CreateServerBundle = "Create server bundle…",
       OpenBundle = "Open bundle…",
-      EasyMigrationPassphrase = "Choose a passphrase. You will type it again on the other PC. It locks the whole file, including mailbox passwords.",
+      EasyMigrationPassphraseClient = "Choose a passphrase. You will type it again on the other PC. It locks local archives, UI settings, and passwords in this profile.",
+      EasyMigrationPassphraseServer = "Choose a passphrase. You will type it again on the other PC. It locks the Api machine mail store (accounts, rules, Hub tokens, TLS).",
       EasyMigrationUnlock = "Type the passphrase for this bundle.",
       EasyMigrationConfirmPassphrase = "Type the passphrase again.",
       EasyMigrationPassphraseRequired = "A passphrase is required.",
       EasyMigrationPassphraseMismatch = "The passphrases do not match.",
-      EasyMigrationReplace = "This PC already has Postclient data. Replace it with the bundle? Mail, accounts, and settings on this PC will be overwritten.",
+      EasyMigrationReplaceClient = "This PC already has local Postclient data. Replace it with the client bundle? Local archives and this profile's settings will be overwritten. The Api shared store is left alone.",
+      EasyMigrationReplaceServer = "This PC already has Api machine mail data. Replace it with the server bundle? Shared accounts, secrets, and TLS will be overwritten. Local archives stay on this profile.",
+      EasyMigrationReplace = "This PC already has Postclient data matching this bundle. Replace it? Matching folders will be overwritten.",
       EasyMigrationCreated = "Bundle saved to {0}.",
-      EasyMigrationRestored = "Bundle restored. Background sync stays off until you turn it on for this PC.",
+      EasyMigrationRestoredClient = "Client bundle restored.",
+      EasyMigrationRestoredServer = "Server bundle restored. Restart or repair the Postclient Api service if it was running.",
+      EasyMigrationRestored = "Bundle restored. Reinstall or repair Postclient (Windows setup) or the Linux Api host package so the mail service can run again.",
       EasyMigrationWrongPassphrase = "Wrong passphrase.",
-      EasyMigrationLocked = "A file is in use. Close other Postclient windows and stop background sync, then try again.",
+      EasyMigrationLocked = "A file is in use. Close other Postclient windows and stop the Postclient Api service, then try again.",
       NewAccount = "New Account…",
       AccountSettings = "Account Settings…",
       Exit = "E_xit",
       About = "_About Postclient",
-      CheckUpdates = "Check for _updates…",
       AboutVersion = "Version",
       AboutCredits = "Credits",
       AboutEmail = "Email",
       AboutLicenseLabel = "License",
       AboutCopyright = "Copyright",
       AboutLicense = "Apache License 2.0",
-      AboutBlurb = "Desktop mail client for PEC, REM, and IMAP. Mail stays on this PC.",
-      UpdateChecking = "Checking for updates…",
-      UpdateDownloading = "Downloading update…",
-      UpdateLatest = "Postclient {0} is up to date.",
-      UpdateAvailable = "Version {0} is available. You have {1}.",
-      UpdateDownload = "Download",
-      UpdateOpenPage = "Open download page",
-      UpdateNoAsset = "Version {0} is available (you have {1}), but there is no package for this system.",
-      UpdateNone = "No GitHub release yet.",
-      UpdateFailed = "Could not check for updates: {0}",
+      AboutBlurb = "Desktop mail client for PEC, REM, and IMAP. Local stores stay in this profile; server mailboxes sync through the Postclient Api on this machine.",
       UnwrapEnvelope = "Unwrap PEC/REM envelope",
       GroupConversations = "Group conversations",
       GroupConversationsTip = "Indent replies in this folder. Message-ID / In-Reply-To / References — not a conversation pane.",
@@ -898,6 +1057,8 @@ public sealed partial class UiCopy {
       MicrosoftClientId = "Azure Application (client) ID (GUID, not the mailbox)",
       SignInGoogle = "Sign in with Google",
       SignInMicrosoft = "Sign in with Microsoft",
+      MailboxNeedsReauth = "Sign in again for this mailbox (OAuth expired).",
+      MailboxNeedsReauthTip = "Re-authenticate required",
       PasswordKeep = "Password (leave blank to keep the stored one)",
       IncomingHost = "Incoming host",
       SmtpHost = "SMTP host",
@@ -926,13 +1087,13 @@ public sealed partial class UiCopy {
       IndexingMeaningLeft = "Indexing meaning {0} left",
       IndexingMeaningReady = "Meaning index ready ({0})",
       IndexingMeaningReadyCount = "Meaning index ready ({0}, {1})",
-      ArchiveHint = "Archive is only on this PC — {0}. File → Export Archive copies mail.db and .eml files.",
       AddMailboxThenGet = "Add a mailbox, then Get Messages.",
       SecurityAuto = "Auto",
       SecurityNone = "None",
       SecurityStartTlsIfAvailable = "STARTTLS if available",
       Connecting = "Connecting…",
       GettingMessages = "Getting messages…",
+      SyncAlreadyRunning = "Sync already running on the Api…",
       OpeningFolder = "Opening folder…",
       OpeningMessage = "Opening message…",
       Moving = "Moving…",
@@ -954,6 +1115,7 @@ public sealed partial class UiCopy {
       DeleteFoldersConfirm = "Delete {0} folders and their messages on the server?",
       CannotDeleteSystemFolder = "System folders cannot be deleted.",
       CannotMoveSystemFolder = "System folders cannot be moved.",
+      CannotCreateFolderHere = "New folder is not available for this selection.",
       FolderCreated = "Folder created.",
       FolderDeleted = "Folder deleted.",
       FoldersDeleted = "{0} folder(s) deleted.",
@@ -998,17 +1160,15 @@ public sealed partial class UiCopy {
       Help = "_Aiuto",
       Logs = "_Registro",
       Features = "_Funzionalità…",
-      BackgroundSyncRegister = "Sincronizzazione in _background per questo account…",
-      BackgroundSyncRemove = "Ferma la sincronizzazione in _background…",
-      BackgroundSyncRegistered = "La sincronizzazione in background è un servizio di questo PC. Parte all'avvio e sincronizza ogni casella senza che nessuno abbia effettuato l'accesso.",
-      BackgroundSyncRemoved = "La sincronizzazione in background è stata rimossa per questo account.",
       FeaturesHint = "Solo posta certificata. La posta ordinaria (IMAP/POP3, ricerca, etichette, import) resta sempre disponibile. Le caselle in intestazione accendono o spengono un intero Paese. Italia è PEC e FatturaPA; Europa è REM eIDAS. Francia, Germania, Spagna e Svizzera aggiungono etichette di evidenza — quelle reti di solito non sono IMAP.",
       Feature = "Funzione",
       SemanticSearch = "_Indici…",
-      SemanticSearchHint = "Indice per parole (FTS) e, se vuoi, indice per significato (RAG) su questo PC. EmbeddingGemma 300M (~300 MB) arriva da Hugging Face (onnx-community). Non è nel release GitHub. La posta non esce dalla macchina. Ricrea o ripara gli indici se la ricerca è storta.",
+      SemanticSearchClient = "Indici _client…",
+      SemanticSearchServer = "Indici _server…",
+      SemanticSearchHint = "Gli indici client girano in questa app sugli archivi locali. Gli indici server li costruisce Postclient Api.",
       SemanticSearchEnabled = "Attiva indice per significato (RAG)",
       SpamFilter = "Impara lo spam dai messaggi che segno",
-      SpamFilterHint = "Un messaggio segnato come spam resta su questo PC e insegna a tutte le caselle, anche dopo la cancellazione o se elimini la casella. La posta simile è solo un suggerimento. Non spam toglie quel ricordo e riporta il messaggio in arrivo. Spostare in Posta indesiderata non insegna nulla al filtro.",
+      SpamFilterHint = "Un messaggio segnato come spam viene ricordato e insegna alle caselle di questo ambito (archivi client o caselle server), anche dopo la cancellazione o se elimini la casella. La posta simile e solo un suggerimento. Non spam toglie quel ricordo e riporta il messaggio in arrivo. Spostare in Posta indesiderata non insegna nulla al filtro.",
       SpamExamples = "Segni spam",
       SpamMarks = "Segni spam…",
       SpamGone = "Il messaggio non è più nell'archivio",
@@ -1018,8 +1178,9 @@ public sealed partial class UiCopy {
       SpamMarkedTip = "Segnato come spam",
       SpamNoJunk = "Questa casella non ha la cartella Posta indesiderata. Il segno è stato salvato.",
       SemanticDevice = "Dispositivo",
-      SemanticDeviceAuto = "Automatico",
-      SemanticDeviceCpu = "CPU",
+      SemanticDeviceAuto = "CPU",
+      SemanticDeviceAutoShared = "CPU",
+      SemanticDeviceCpu = "CPU (predefinito)",
       SemanticDeviceGpu = "GPU (DirectML)",
       SemanticDeviceGpuOff = "L’accelerazione GPU è solo DirectML su Windows. Questo PC resta sulla CPU.",
       SemanticRetry = "Scarica modello",
@@ -1035,8 +1196,61 @@ public sealed partial class UiCopy {
       IndicesSanitize = "Ripara indici",
       IndicesSanitizeHint = "Elimina righe FTS e vettori rimasti senza messaggio, e i vettori di un altro modello. Non scarica di nuovo il modello.",
       IndicesModelFolder = "Cartella del modello",
+      IndicesHintServer = "Indici per parole e significato delle caselle server: li costruisce Postclient Api in sync. Abilita RAG qui per salvarlo nella config macchina che legge l'Api. Esegui pass Api chiede al servizio di sincronizzare e indicizzare ora.",
+      IndicesHintClient = "Indici per parole e significato di PST/store locali: girano in questa app. EmbeddingGemma 300M (~300 MB) da Hugging Face (onnx-community). La posta non esce dalla macchina.",
+      IndicesServerStatsHint = "Statistiche e rebuild delle caselle server li gestisce il processo Api.",
+      IndicesRunServerPass = "Esegui pass Api ora",
+      IndicesDeviceHintClientLocal = "Il dispositivo vale per l'indice significato in questa app su questo PC. La GPU puo restare non disponibile se un altro processo Postclient tiene gia DirectML.",
+      IndicesDeviceHintClientRemote = "Il dispositivo vale solo per l'indice significato in questa app su questo PC.",
+      IndicesDeviceHintClientUnknown = "Il dispositivo vale per l'indice significato in questa app su questo PC.",
+      IndicesDeviceHintServerLocal = "Il dispositivo vale per Postclient Api su questo PC (config macchina).",
+      IndicesDeviceHintServerRemote = "Il dispositivo e salvato per l'host Api remoto. GPU significa la GPU di quell'host, non di questo PC.",
+      IndicesDeviceHintServerUnknown = "Il dispositivo resta nella config macchina Api quando la connessione e disponibile.",
+      ApiPlacementLocal = "Postclient Api su questo PC",
+      ApiPlacementRemote = "Postclient Api e remoto",
+      ApiPlacementRemoteUrl = "Postclient Api e remoto ({0})",
+      ApiPlacementUnknown = "Connessione Postclient Api non trovata",
+      ApiPlacementLocalHint = "Le opzioni server girano su questa macchina. Gli archivi client restano in questa app.",
+      ApiPlacementRemoteHint = "Le opzioni server girano sull'host Api. Device/GPU server vale li, non su questo PC. Archivi client e relativa GPU restano locali.",
+      ApiPlacementUnknownHint = "Ripara setup o il pacchetto host Api cosi Server e Client corrispondono all'installazione.",
+      ApiPlacementLocalUrl = "Postclient Api su questo PC ({0})",
+      Connection = "_Connessione…",
+      ConnectionTitle = "Connessione Api",
+      ConnectionHint = "L'host Api sceglie la porta in ascolto. Questa finestra mostra quella porta e salva la Api key per questo profilo. Usa Rileva sullo stesso PC, oppure incolla pairing.txt dall'installazione host.",
+      ConnectionStatusPaired = "Abbinato a Postclient Api",
+      ConnectionStatusUnpaired = "Non abbinato a Postclient Api",
+      ConnectionStatusChecking = "Verifica connessione Api…",
+      ConnectionStatusConnected = "Connesso — Api raggiungibile e chiave valida",
+      ConnectionStatusUnreachable = "Abbinato, ma l'Api non e raggiungibile",
+      ConnectionStatusAuthFailed = "Abbinato, ma la Api key e stata rifiutata",
+      ConnectionCheck = "Prova connessione",
+      ConnectionPort = "Porta Api",
+      ConnectionPortUnknown = "—",
+      ConnectionBaseUrl = "URL base",
+      ConnectionThumbprint = "Certificato",
+      ConnectionApiKey = "Api key",
+      ConnectionApiKeyHint = "Incolla la Api key dell'host",
+      ConnectionPairingPaste = "Testo pairing",
+      ConnectionPairingPasteHint = "Opzionale: incolla l'intero pairing.txt dell'host",
+      ConnectionDetect = "Rileva Api locale",
+      ConnectionApply = "Applica",
+      ConnectionDetectOk = "Api locale trovata. Controlla la Api key, poi Applica.",
+      ConnectionDetectFailed = "Nessuna connessione Api locale leggibile. Incolla il testo pairing dall'host, oppure ripara il setup Server.",
+      ConnectionApplyOk = "Abbinato. Questo profilo usera la Api key su ogni richiesta.",
+      ConnectionApplyFailed = "Impossibile creare il client Api dal pairing salvato.",
+      ConnectionApplyNeedKey = "Inserisci la Api key, oppure incolla il testo pairing.",
+      ConnectionApplyNeedDetect = "Rileva l'Api locale o incolla il testo pairing per porta e certificato.",
+      ApiPortStatus = "Porta Api: {0}",
       Rules = "_Regole…",
-      RulesHint = "Le regole partono su Scarica messaggi, in import e con Esegui tutte le regole, sulla casella scelta. La cartella di destinazione può stare su un’altra casella, anche un file dati collegato: il campo resta rosso finché non coincide. Importa regole… legge l’export JSON di questa app o il .rwz di Outlook (Creazione guidata regole). L’export è JSON: Outlook non lo legge.",
+      RulesHint = "Scegli Server o Client sotto. Le regole server le esegue Postclient Api; le regole client girano in questa app sugli archivi locali.",
+      RulesScopeLabel = "Si applica a",
+      RulesScopeServer = "Caselle server (Api)",
+      RulesScopeServerLocal = "Caselle server (Api su questo PC)",
+      RulesScopeServerRemote = "Caselle server (Api remoto)",
+      RulesScopeClient = "Archivi client (store locali)",
+      RulesHintServer = "Queste regole stanno nella config macchina Api e le esegue Postclient Api in sync. Scegli una casella server. La cartella di destinazione puo stare su un'altra casella server: il campo resta rosso finche non coincide. Import/export JSON (o .rwz Outlook in import).",
+      RulesHintClient = "Queste regole stanno in questo profilo e girano in questa app in import e con Esegui tutte le regole. Scegli un PST o store locale. La cartella di destinazione puo stare su un altro archivio locale: il campo resta rosso finche non coincide.",
+      LocalArchiveOnly = "Scegli un archivio locale (File → Nuovo/Collega archivio). Import ed esportazione locale non valgono per IMAP/SMTP: quelle caselle le sincronizza l’Api.",
       Language = "_Lingua",
       LanguageLabel = "Lingua",
       GetMessages = "Scarica messaggi",
@@ -1062,7 +1276,9 @@ public sealed partial class UiCopy {
       DetachStoreDone = "Sganciato {0}. La cartella resta sul disco.",
       MoveStoreDone = "Spostato l’archivio {0}.",
       Retention = "_Conservazione…",
-      RetentionHint = "Per cartella. 0 conserva per sempre. I giorni della cartella spostano i messaggi più vecchi nel Cestino. I giorni del Cestino eliminano in modo permanente, oppure 0 per tenere il Cestino per sempre.",
+      RetentionHint = "Scegli Server o Client sotto. La retention server la esegue Postclient Api; quella client gli archivi locali in questa app.",
+      RetentionHintServer = "Per cartella sulle caselle server. Salvata nella config macchina Api. 0 conserva per sempre. I giorni della cartella spostano i messaggi piu vecchi nel Cestino. I giorni del Cestino eliminano in modo permanente, oppure 0 per tenere il Cestino. Esegui ora chiede all'Api di elaborare.",
+      RetentionHintClient = "Per cartella su PST/store locali. Salvata in questo profilo. 0 conserva per sempre. I giorni della cartella spostano i messaggi piu vecchi nel Cestino. I giorni del Cestino eliminano in modo permanente, oppure 0 per tenere il Cestino. Esegui ora elabora gli archivi locali in questa app.",
       RetentionDays = "Giorni",
       RetentionDaysBadge = "{0}g",
       RetentionAction = "Alla scadenza",
@@ -1093,39 +1309,35 @@ public sealed partial class UiCopy {
       OpenArchiveFolder = "Apri cartella archivio",
       ExportArchive = "Esporta archivio…",
       EasyMigration = "Easy Migration",
-      CreateBundle = "Crea bundle…",
+      CreateClientBundle = "Crea bundle client…",
+      CreateServerBundle = "Crea bundle server…",
       OpenBundle = "Apri bundle…",
-      EasyMigrationPassphrase = "Scegli una passphrase. La ridigiterai sull’altro PC. Blocca l’intero file, password delle caselle comprese.",
+      EasyMigrationPassphraseClient = "Scegli una passphrase. La ridigiterai sull'altro PC. Blocca archivi locali, impostazioni UI e password di questo profilo.",
+      EasyMigrationPassphraseServer = "Scegli una passphrase. La ridigiterai sull'altro PC. Blocca lo store macchina Api (account, regole, token Hub, TLS).",
       EasyMigrationUnlock = "Scrivi la passphrase di questo bundle.",
       EasyMigrationConfirmPassphrase = "Riscrivi la passphrase.",
       EasyMigrationPassphraseRequired = "Serve una passphrase.",
       EasyMigrationPassphraseMismatch = "Le passphrase non coincidono.",
-      EasyMigrationReplace = "Questo PC ha già dati di Postclient. Sostituirli con il bundle? Posta, account e impostazioni di questo PC verranno sovrascritti.",
+      EasyMigrationReplaceClient = "Questo PC ha gia dati locali Postclient. Sostituirli con il bundle client? Archivi locali e impostazioni di questo profilo verranno sovrascritti. Lo store condiviso Api non viene toccato.",
+      EasyMigrationReplaceServer = "Questo PC ha gia dati posta macchina Api. Sostituirli con il bundle server? Account condivisi, secret e TLS verranno sovrascritti. Gli archivi locali restano su questo profilo.",
+      EasyMigrationReplace = "Questo PC ha gia dati Postclient coerenti con questo bundle. Sostituirli? Le cartelle corrispondenti verranno sovrascritte.",
       EasyMigrationCreated = "Bundle salvato in {0}.",
-      EasyMigrationRestored = "Bundle ripristinato. La sincronizzazione in background resta spenta finché non la riattivi su questo PC.",
+      EasyMigrationRestoredClient = "Bundle client ripristinato.",
+      EasyMigrationRestoredServer = "Bundle server ripristinato. Riavvia o ripara il servizio Api Postclient se era in esecuzione.",
+      EasyMigrationRestored = "Bundle ripristinato. Reinstalla o ripara Postclient (setup Windows) o il pacchetto Api host Linux cosi il servizio posta puo ripartire.",
       EasyMigrationWrongPassphrase = "Passphrase errata.",
-      EasyMigrationLocked = "Un file è in uso. Chiudi le altre finestre di Postclient e ferma la sincronizzazione in background, poi riprova.",
+      EasyMigrationLocked = "Un file e in uso. Chiudi le altre finestre di Postclient e ferma il servizio Api Postclient, poi riprova.",
       NewAccount = "Nuovo account…",
       AccountSettings = "Impostazioni account…",
       Exit = "E_sci",
       About = "_Informazioni su Postclient",
-      CheckUpdates = "Controlla _aggiornamenti…",
       AboutVersion = "Versione",
       AboutCredits = "Crediti",
       AboutEmail = "Email",
       AboutLicenseLabel = "Licenza",
       AboutCopyright = "Copyright",
       AboutLicense = "Licenza Apache 2.0",
-      AboutBlurb = "Client di posta da scrivania per PEC, REM e IMAP. La posta resta su questo PC.",
-      UpdateChecking = "Controllo aggiornamenti…",
-      UpdateDownloading = "Download aggiornamento…",
-      UpdateLatest = "Postclient {0} è aggiornato.",
-      UpdateAvailable = "È disponibile la versione {0}. Hai la {1}.",
-      UpdateDownload = "Scarica",
-      UpdateOpenPage = "Apri la pagina di download",
-      UpdateNoAsset = "È disponibile la versione {0} (hai la {1}), ma non c’è un pacchetto per questo sistema.",
-      UpdateNone = "Nessuna GitHub Release ancora.",
-      UpdateFailed = "Impossibile controllare gli aggiornamenti: {0}",
+      AboutBlurb = "Client di posta da scrivania per PEC, REM e IMAP. Gli archivi locali restano in questo profilo; le caselle server si sincronizzano tramite l'Api Postclient su questa macchina.",
       UnwrapEnvelope = "Apri busta PEC/REM",
       GroupConversations = "Raggruppa conversazioni",
       GroupConversationsTip = "Indenta le risposte in questa cartella. Message-ID / In-Reply-To / References — non un riquadro conversazioni.",
@@ -1206,6 +1418,8 @@ public sealed partial class UiCopy {
       MicrosoftClientId = "ID applicazione Azure (GUID, non la casella)",
       SignInGoogle = "Accedi con Google",
       SignInMicrosoft = "Accedi con Microsoft",
+      MailboxNeedsReauth = "Accedi di nuovo a questa casella (OAuth scaduto).",
+      MailboxNeedsReauthTip = "Serve nuova autenticazione",
       PasswordKeep = "Password (lascia vuoto per mantenere quella salvata)",
       IncomingHost = "Host in ingresso",
       SmtpHost = "Host SMTP",
@@ -1234,13 +1448,13 @@ public sealed partial class UiCopy {
       IndexingMeaningLeft = "Indicizzazione significato {0} rimanenti",
       IndexingMeaningReady = "Indice significato pronto ({0})",
       IndexingMeaningReadyCount = "Indice significato pronto ({0}, {1})",
-      ArchiveHint = "L’archivio è solo su questo PC — {0}. File → Esporta archivio copia mail.db e i file .eml.",
       AddMailboxThenGet = "Aggiungi una casella, poi Scarica messaggi.",
       SecurityAuto = "Automatico",
       SecurityNone = "Nessuna",
       SecurityStartTlsIfAvailable = "STARTTLS se disponibile",
       Connecting = "Connessione…",
       GettingMessages = "Download messaggi…",
+      SyncAlreadyRunning = "Sync già in corso sull’Api…",
       OpeningFolder = "Apertura cartella…",
       OpeningMessage = "Apertura messaggio…",
       Moving = "Spostamento…",
@@ -1262,6 +1476,7 @@ public sealed partial class UiCopy {
       DeleteFoldersConfirm = "Eliminare {0} cartelle e i loro messaggi sul server?",
       CannotDeleteSystemFolder = "Le cartelle di sistema non si possono eliminare.",
       CannotMoveSystemFolder = "Le cartelle di sistema non si possono spostare.",
+      CannotCreateFolderHere = "Nuova cartella non disponibile per questa selezione.",
       FolderCreated = "Cartella creata.",
       FolderDeleted = "Cartella eliminata.",
       FoldersDeleted = "Eliminate {0} cartelle.",

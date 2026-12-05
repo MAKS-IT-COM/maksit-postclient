@@ -11,15 +11,6 @@ internal static class Program {
   public static void Main(string[] args) {
     AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandled;
     TaskScheduler.UnobservedTaskException += OnUnobservedTask;
-    if (MailSyncHost.IsSyncProcess(args)) {
-      try {
-        Environment.Exit(MailSyncHost.Run(args));
-      }
-      catch (Exception ex) {
-        ErrorReport.Capture(ex);
-        Environment.Exit(1);
-      }
-    }
 
     if (MailWorkerHost.IsWorkerProcess(args)) {
       try {
@@ -36,6 +27,14 @@ internal static class Program {
       BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
     catch (Exception ex) {
+      if (IsMissingPrecompiledXaml(ex)) {
+        ErrorReport.Capture(ex);
+        DesktopNotice.Show(
+          "Postclient build incomplete",
+          "Debug XAML was not compiled into the UI DLL (often a locked build). Stop the debugger, rebuild, then start again.");
+        return;
+      }
+
       ErrorDialog.ReportBlocking(ex);
     }
   }
@@ -84,5 +83,11 @@ internal static class Program {
       || (uint)ex.HResult == 0x80070005
       || ((uint)ex.HResult == 0x80070057
         && text.Contains("NavigateToString", StringComparison.OrdinalIgnoreCase));
+  }
+
+  private static bool IsMissingPrecompiledXaml(Exception ex) {
+    var text = ex.ToString();
+    return text.Contains("No precompiled XAML found", StringComparison.OrdinalIgnoreCase)
+      || text.Contains("XamlLoadException", StringComparison.OrdinalIgnoreCase);
   }
 }

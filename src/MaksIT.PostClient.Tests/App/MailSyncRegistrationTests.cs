@@ -37,8 +37,9 @@ public class MailSyncRegistrationTests {
 
   [Fact]
   public void LinuxUnitIsASystemService() {
-    var unit = MailSyncRegistrar.LinuxUnit("/usr/bin/postclient");
-    Assert.Contains("ExecStart=/usr/bin/postclient --sync", unit, StringComparison.Ordinal);
+    var unit = MailSyncRegistrar.LinuxUnit("/usr/bin/MaksIT.PostClient");
+    Assert.Contains("ExecStart=/usr/bin/MaksIT.PostClient", unit, StringComparison.Ordinal);
+    Assert.DoesNotContain("--sync", unit, StringComparison.Ordinal);
     Assert.Contains("User=postclient", unit, StringComparison.Ordinal);
     Assert.Contains("WantedBy=multi-user.target", unit, StringComparison.Ordinal);
     Assert.DoesNotContain("default.target", unit, StringComparison.Ordinal);
@@ -46,17 +47,34 @@ public class MailSyncRegistrationTests {
 
   [Fact]
   public void LinuxUnitQuotesPathsWithSpaces() {
-    var unit = MailSyncRegistrar.LinuxUnit("/opt/Maks IT/postclient");
-    Assert.Contains("ExecStart=\"/opt/Maks IT/postclient\" --sync", unit, StringComparison.Ordinal);
+    var unit = MailSyncRegistrar.LinuxUnit("/opt/Maks IT/MaksIT.PostClient");
+    Assert.Contains("ExecStart=\"/opt/Maks IT/MaksIT.PostClient\"", unit, StringComparison.Ordinal);
+    Assert.DoesNotContain("--sync", unit, StringComparison.Ordinal);
   }
 
   [Fact]
   public void WindowsServiceStartsAtBootAsLocalService() {
-    var args = MailSyncRegistrar.WindowsCreateArguments(@"C:\Apps\Postclient.exe");
+    var args = MailSyncRegistrar.WindowsCreateArguments(@"C:\Apps\MaksIT.PostClient.exe");
     Assert.Contains("start= auto", args, StringComparison.Ordinal);
     Assert.Contains("NT AUTHORITY\\LocalService", args, StringComparison.Ordinal);
-    Assert.Contains("--sync", args, StringComparison.Ordinal);
+    Assert.Contains("MaksIT.PostClient.exe", args, StringComparison.Ordinal);
+    Assert.DoesNotContain("--sync", args, StringComparison.Ordinal);
     Assert.DoesNotContain("ONLOGON", args, StringComparison.Ordinal);
     Assert.DoesNotContain("LocalSystem", args, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void WindowsUpgradeRefreshesBinPath() {
+    var args = MailSyncRegistrar.WindowsConfigArguments(@"C:\Program Files\MaksIT\Postclient\MaksIT.PostClient.exe");
+    Assert.Contains("config " + MailSyncRegistrar.WindowsServiceName, args, StringComparison.Ordinal);
+    Assert.Contains("MaksIT.PostClient.exe", args, StringComparison.Ordinal);
+    Assert.Contains("NT AUTHORITY\\LocalService", args, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void ServiceCliSwitchesAreStable() {
+    Assert.Equal("--install-service", MailSyncRegistrar.InstallServiceSwitch);
+    Assert.Equal("--upgrade-service", MailSyncRegistrar.UpgradeServiceSwitch);
+    Assert.Equal("--uninstall-service", MailSyncRegistrar.UninstallServiceSwitch);
   }
 }

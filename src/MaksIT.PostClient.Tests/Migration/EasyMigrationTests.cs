@@ -98,6 +98,84 @@ public class EasyMigrationTests {
   }
 
   [Fact]
+  public void ClientOnly_LeavesSharedUntouched() {
+    var root = Temp();
+    var source = Layout(Path.Combine(root, "source"), MigrationKind.Client);
+    var dest = Layout(Path.Combine(root, "dest"), MigrationKind.Client);
+    File.WriteAllText(Path.Combine(source.DataDirectory, "mail.db"), "client-catalog");
+    WriteSettings(source.ConfigDirectory, new MailboxAccount { Id = "box", Address = "a@b.c" });
+    FileSecretStore.OpenUser(Path.Combine(source.ConfigDirectory, "secrets.bin")).Put("mailbox:box", "client-secret");
+    Directory.CreateDirectory(Path.Combine(source.SharedDirectory, "accounts", "srv"));
+    File.WriteAllText(Path.Combine(source.SharedDirectory, "accounts", "srv", "note.txt"), "server-only");
+    File.WriteAllText(Path.Combine(source.SharedDirectory, "configuration.json"), "{\"server\":true}");
+    File.WriteAllText(Path.Combine(dest.SharedDirectory, "configuration.json"), "{\"keep\":true}");
+    Directory.CreateDirectory(Path.Combine(dest.SharedDirectory, "accounts", "keep"));
+    File.WriteAllText(Path.Combine(dest.SharedDirectory, "accounts", "keep", "x.txt"), "stay");
+    var bundle = Path.Combine(root, "client.postbundle");
+    try {
+      var created = EasyMigration.Create(source, bundle, "phrase");
+      Assert.True(created.IsSuccess, string.Join(" ", created.Messages));
+      var kind = EasyMigration.PeekKind(bundle, "phrase");
+      Assert.True(kind.IsSuccess);
+      Assert.Equal(MigrationKind.Client, kind.Value);
+      var restored = EasyMigration.Restore(bundle, "phrase", dest);
+      Assert.True(restored.IsSuccess, string.Join(" ", restored.Messages));
+      Assert.Equal("client-catalog", File.ReadAllText(Path.Combine(dest.DataDirectory, "mail.db")));
+      Assert.Equal("a@b.c", ReadSettings(dest.ConfigDirectory).FindMailbox("box")?.Address);
+      Assert.Equal(
+        "client-secret",
+        FileSecretStore.OpenUser(Path.Combine(dest.ConfigDirectory, "secrets.bin")).Get("mailbox:box").Value);
+      Assert.Equal("{\"keep\":true}", File.ReadAllText(Path.Combine(dest.SharedDirectory, "configuration.json")));
+      Assert.Equal("stay", File.ReadAllText(Path.Combine(dest.SharedDirectory, "accounts", "keep", "x.txt")));
+      Assert.False(Directory.Exists(Path.Combine(dest.SharedDirectory, "accounts", "srv")));
+    }
+    finally {
+      Directory.Delete(root, recursive: true);
+    }
+  }
+
+  [Fact]
+  public void ServerOnly_LeavesClientUntouched() {
+    var root = Temp();
+    var source = Layout(Path.Combine(root, "source"), MigrationKind.Server);
+    var dest = Layout(Path.Combine(root, "dest"), MigrationKind.Server);
+    File.WriteAllText(Path.Combine(source.DataDirectory, "mail.db"), "should-not-pack");
+    WriteSettings(source.ConfigDirectory, new MailboxAccount { Id = "local", Address = "local@x.y" });
+    Directory.CreateDirectory(Path.Combine(source.SharedDirectory, "accounts", "srv"));
+    File.WriteAllText(Path.Combine(source.SharedDirectory, "accounts", "srv", "account.json"), "{}");
+    File.WriteAllText(Path.Combine(source.SharedDirectory, "configuration.json"), "{\"mailboxes\":1}");
+    File.WriteAllText(Path.Combine(source.SharedDirectory, "connection.json"), "{\"port\":7443}");
+    Directory.CreateDirectory(Path.Combine(source.SharedDirectory, "tls"));
+    File.WriteAllText(Path.Combine(source.SharedDirectory, "tls", "server.pfx"), "pfx");
+    FileSecretStore.OpenMachine(Path.Combine(source.SharedDirectory, "service-secrets.bin"))
+      .Put("mailbox:srv", "server-secret");
+    File.WriteAllText(Path.Combine(dest.DataDirectory, "mail.db"), "keep-client");
+    WriteSettings(dest.ConfigDirectory, new MailboxAccount { Id = "keep", Address = "keep@x.y" });
+    var bundle = Path.Combine(root, "server.postbundle");
+    try {
+      var created = EasyMigration.Create(source, bundle, "phrase");
+      Assert.True(created.IsSuccess, string.Join(" ", created.Messages));
+      var kind = EasyMigration.PeekKind(bundle, "phrase");
+      Assert.True(kind.IsSuccess);
+      Assert.Equal(MigrationKind.Server, kind.Value);
+      var restored = EasyMigration.Restore(bundle, "phrase", dest);
+      Assert.True(restored.IsSuccess, string.Join(" ", restored.Messages));
+      Assert.Equal("keep-client", File.ReadAllText(Path.Combine(dest.DataDirectory, "mail.db")));
+      Assert.Equal("keep@x.y", ReadSettings(dest.ConfigDirectory).FindMailbox("keep")?.Address);
+      Assert.Equal("{}", File.ReadAllText(Path.Combine(dest.SharedDirectory, "accounts", "srv", "account.json")));
+      Assert.Equal("{\"mailboxes\":1}", File.ReadAllText(Path.Combine(dest.SharedDirectory, "configuration.json")));
+      Assert.Equal("{\"port\":7443}", File.ReadAllText(Path.Combine(dest.SharedDirectory, "connection.json")));
+      Assert.Equal("pfx", File.ReadAllText(Path.Combine(dest.SharedDirectory, "tls", "server.pfx")));
+      Assert.Equal(
+        "server-secret",
+        FileSecretStore.OpenMachine(Path.Combine(dest.SharedDirectory, "service-secrets.bin")).Get("mailbox:srv").Value);
+    }
+    finally {
+      Directory.Delete(root, recursive: true);
+    }
+  }
+
+  [Fact]
   public void SameRoot_RoundTrip_KeepsSettingsAndMail() {
     var root = Temp();
     var sourceRoot = Path.Combine(root, "source");
@@ -142,8 +220,9 @@ public class EasyMigrationTests {
     return path;
   }
 
-  private static MigrationLayout Layout(string root) {
+  private static MigrationLayout Layout(string root, MigrationKind kind = MigrationKind.Both) {
     var layout = new MigrationLayout {
+      Kind = kind,
       ConfigDirectory = Path.Combine(root, "config"),
       DataDirectory = Path.Combine(root, "data"),
       SharedDirectory = Path.Combine(root, "shared")

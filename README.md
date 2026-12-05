@@ -1,15 +1,15 @@
 # Postclient
 
-![Line Coverage](https://img.shields.io/badge/Line%20Coverage-60.5%25-green)
-![Branch Coverage](https://img.shields.io/badge/Branch%20Coverage-46.7%25-yellowgreen)
-![Method Coverage](https://img.shields.io/badge/Method%20Coverage-63.9%25-green)
+![Line Coverage](https://img.shields.io/badge/Line%20Coverage-37.3%25-yellow)
+![Branch Coverage](https://img.shields.io/badge/Branch%20Coverage-27.1%25-yellow)
+![Method Coverage](https://img.shields.io/badge/Method%20Coverage-34.7%25-yellow)
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE.md)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D6)
 
 **Language:** [English](README.md) · [Italiano](README.it.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Español](README.es.md)
 
-**Postclient** is a local desktop mail client for **posta elettronica certificata (PEC)**, **eIDAS registered electronic mail (REM)**, and ordinary **IMAP / POP3 / SMTP**. It talks to mailboxes you already have and keeps receipts on this PC as `.eml` plus a searchable SQLite archive.
+**Postclient** is a local desktop mail client for **posta elettronica certificata (PEC)**, **eIDAS registered electronic mail (REM)**, and ordinary **IMAP / POP3 / SMTP**. It talks to mailboxes you already have and keeps archives on your machine (profile for local stores; machine shared folder for server mailboxes synced by the Postclient Api) as `.eml` plus searchable SQLite.
 
 - Unwrap a PEC or REM envelope and read the inner message. The delivery column follows operator evidence. The gestore issues the envelope and the receipts.
 - Gmail, Microsoft 365, Italian PEC (Aruba, InfoCert Legalmail, Namirial, Poste Italiane, Register.it, Libero, and custom-domain IMAP), and European REM when the operator publishes IMAP/SMTP.
@@ -65,10 +65,10 @@ Typical desktop and web mail treats a PEC **busta** or an ETSI REM evidence part
 - **Fascicolo of original `.eml`** - export selected messages as the files a notaio, PA desk, bank, or court can keep.
 - **From is a mailbox picker** - you cannot type a free From; send uses the SMTP identity of the connected account.
 - **Practice labels on this PC** - tag a condominium, a client file, an IMU notice. Labels are local, not a studio-wide database.
-- **Full-folder local archive** - Get Messages stores the **whole IMAP folder** in `mail.db` plus `.eml` on disk (not a last-N window). Keyword FTS on subject, body, PDF/XML/HTML/CSV/JSON attachment text, and labels.
+- **Full-folder local archive** - Get Messages (via the **Postclient Api** for server mailboxes) indexes the **whole IMAP folder** into `mail.db` plus `.eml` on disk (not a last-N window). Keyword FTS on subject, body, PDF/XML/HTML/CSV/JSON attachment text, and labels.
 - **On-device meaning search (RAG)** - optional EmbeddingGemma 300M in **Settings -> Indices...**. Vectors stay in `mail.db`. Mail never leaves the machine. Rebuild or repair keyword and meaning indices.
 - **Rules across mailboxes** - move, delete, flag, label; a destination folder can live on another account, including an attached **folder store**. Import JSON or a legacy `.rwz` file; export is JSON.
-- **Folder stores** - create, attach, detach, or move a directory that holds `.eml` plus its own `mail.db` (keyword + meaning index). **Import Outlook PST...** copies into a store; it does not register the `.pst` as a mailbox. Default store path: `%LocalAppData%\Postclient\stores\{name}` (portable: `{install}/data/stores/{name}`).
+- **Folder stores** - create, attach, detach, or move a directory that holds `.eml` plus its own `mail.db` (keyword + meaning index). **Import Outlook PST...** copies into a store; it does not register the `.pst` as a mailbox. Default store path: `%LocalAppData%\MaksIT\Postclient\stores\{name}` (portable: `{install}/data/stores/{name}`).
 - **Country packs** - **Settings -> Features** turns Italy (PEC, FatturaPA, fascicolo), Europe (eIDAS REM), France, Germany, Spain, and Switzerland evidence labels on or off. Ordinary IMAP stays available.
 
 ## Who it is for
@@ -107,9 +107,9 @@ Several mailboxes at once. Presets fill hosts and ports:
 
 Certified IMAP mailboxes use the gestore password, or an app password if the gestore has 2FA. **AR24** (France), **De-Mail** (Germany), **IncaMail** (Switzerland), and **Lleida** (Spain) are usually not IMAP. If that operator gave you IMAP/POP3 hosts, choose **IMAP / POP3**. Otherwise this client cannot open that mailbox; it can still display ETSI REM evidence on messages you import as `.eml`.
 
-Gmail and Microsoft 365 sign-in uses **Identity Hub** at `https://identity.maks-it.com` (covered app id `MaksIT.PostClient`, commercial name **MaksIT Postclient**). Account Settings opens `/desktop-login?provider=Google|Microsoft&app=MaksIT.PostClient` in the built-in WebView. Hub session material stays in `secrets.bin`; IMAP/SMTP use a short-lived **IdP mailbox token** (XOAUTH2). Hub keeps the IdP refresh in its vault and is transparent to mail protocols - on connect PostClient asks Hub for a fresh mailbox token (and renews the Hub session when needed) so Gmail and Outlook stay signed in. If an older build stored a session without a refresh token, sign in once more from Account Settings. Override the origin with `POSTCLIENT_IDENTITY_HUB` (Compose: `http://localhost:8080`). Password / app password still work for PEC and generic IMAP.
+Gmail and Microsoft 365 sign-in uses **Identity Hub** at `https://identity.maks-it.com` (covered app id `MaksIT.PostClient`, commercial name **MaksIT Postclient**). Account Settings opens `/desktop-login?provider=Google|Microsoft&app=MaksIT.PostClient` in the built-in WebView. The desktop completes Hub login and posts it to the Api; **the Api host** stores and renews Hub sessions for server mailboxes. Profile `secrets.bin` holds local-only secrets; published/server oauth lives in the machine `service-secrets.bin` / shared store. IMAP/SMTP use a short-lived **IdP mailbox token** (XOAUTH2). If an older build stored a session without a refresh token, sign in once more from Account Settings. Override the origin with `POSTCLIENT_IDENTITY_HUB` (Compose: `http://localhost:8080`). Password / app password still work for PEC and generic IMAP.
 
-Passwords and Hub tokens stay next to settings (`DPAPI` on Windows, file mode `600` on Linux/macOS), never in `settings.json`.
+Passwords and Hub tokens stay next to settings or in the machine store (`DPAPI` on Windows, file mode `600` on Linux/macOS), never in `settings.json`.
 
 ## Italian PEC (posta elettronica certificata)
 
@@ -170,21 +170,36 @@ Fedora: `gtk3 webkit2gtk4.1 libsoup3`.
 
 ## Local archive, keyword search, and meaning index
 
-Get Messages indexes the **whole IMAP folder** into a local SQLite store (`mail.db`) plus `.eml` objects on disk. POP3 only fills Inbox. Indexing runs in the background; the status bar shows progress.
+Get Messages (via the **Postclient Api** for server mailboxes) indexes the **whole IMAP folder** into SQLite (`mail.db`) plus `.eml` objects on disk. POP3 only fills Inbox. Indexing runs in the background; the status bar shows progress.
 
-- **Settings -> Indices...**: keyword index (FTS) plus optional EmbeddingGemma 300M (~300 MB) meaning index. The ONNX package downloads once into the machine folder (`ProgramData\MaksIT\Postclient\models`, or `/var/lib/maksit/postclient/models` on Linux) and is shared by every account and the sync service. Vectors stay in `mail.db` on this PC. Device: Auto / CPU / GPU (Windows DirectML). Rebuild or repair if search looks wrong. Weights use Google's Gemma Terms.
+- **Settings -> Indices...**: keyword index (FTS) plus optional EmbeddingGemma 300M (~300 MB) meaning index. The ONNX package downloads once into the machine folder (`ProgramData\MaksIT\Postclient\models`, or `/var/lib/maksit/postclient/models` on Linux) and is shared by every account and the sync service. Vectors stay in `mail.db` on this PC. Device: CPU / GPU (Windows DirectML). Rebuild or repair if search looks wrong. Weights use Google's Gemma Terms.
 
 Search (current folder) covers subject, body, attachment text (PDF and text/XML/HTML/CSV/JSON), practice labels, and meaning when the model is ready. The search box has an × that clears the text. Labels exist only on this PC.
 
-The archive is **only on this PC**. File -> Open archive folder / Export archive copies `mail.db` and the `.eml` files. Paths:
+Archives stay on your machine and are not uploaded to MaksIT. **Local stores** live in this profile; **server mailboxes** use the machine shared store (Api sync). File -> Open archive folder opens the selected mailbox path. Export archive copies a **local store** only; for the Api machine store use **Easy Migration -> Create server bundle...**.
 
-| OS | Config | Data |
+| Scope | Windows | Linux | macOS |
+|--|--|--|--|
+| Client profile (config / local stores) | `%LocalAppData%\MaksIT\Postclient\` | `~/.local/share/postclient/` | `~/Library/Application Support/Postclient/` |
+| Machine shared store (server mail + Api) | `%ProgramData%\MaksIT\Postclient\` | `/var/lib/maksit/postclient/` | `/Users/Shared/MaksIT/Postclient/` |
+
+### Shared PC (Windows setup exe)
+
+One machine install can serve several Windows users on the same PC:
+
+| Piece | Where | Shared? |
 |--|--|--|
-| Windows | `%AppData%\Postclient\` | `%LocalAppData%\Postclient\` |
-| Linux | `~/.config/postclient/` | `~/.local/share/postclient/` |
-| macOS | `~/Library/Application Support/Postclient/` | same |
+| UI + Api binaries | Program Files (WiX per-machine) | Yes - Start Menu for every user |
+| Api service (`MaksITPostclientSync`) | Windows service | Yes - one sync host |
+| Server mailboxes, Hub/IMAP secrets, `configuration.json`, TLS, `pairing.txt` | `%ProgramData%\MaksIT\Postclient\` | Yes - every local UI sees the same server accounts |
+| RAG ONNX models | `%ProgramData%\MaksIT\Postclient\models\` | Yes |
+| `settings.json`, local stores, per-user Api key copy (`secrets.bin`), spam.db | `%LocalAppData%\MaksIT\Postclient\` | No - private to that Windows profile |
 
-Override with `POSTCLIENT_CONFIG` / `POSTCLIENT_DATA_DIR`. A portable Windows zip that contains `settings.json` with `installType: portable` keeps config next to the executable.
+Each Windows user pairs once (**Settings -> Connection...** -> Detect local Api, or paste `pairing.txt`). Detect reads machine `connection.json` + Api key; BuiltinUsers can read those files. All paired users send the same machine Bearer key. **Limit (this release):** there is no per-user mailbox allowlist - every Windows user who pairs sees every server mailbox. Local folder stores stay in that user's LocalAppData and do not appear for other profiles. Flatpak / MSIX Store installs stay per-user; the shared-PC model above is for the Windows setup exe.
+
+Manual smoke on one install with two Windows profiles: User A creates a local store and uses a server mailbox; User B opens the UI, Detect pairing, sees server mailboxes, does not see A's local store; Api sync keeps running as the service.
+
+Override profile paths with `POSTCLIENT_CONFIG` / `POSTCLIENT_DATA_DIR`. A portable Windows zip that contains `settings.json` with `installType: portable` keeps config next to the executable.
 
 IMAP **QUOTA** from the gestore (when the server supports it) is a thin bar on that account in the folder tree. POP3 shows used size from STAT when the server has no limit. Local stores have no server quota. That is the operator mailbox, not cloud storage from this application.
 
@@ -199,11 +214,12 @@ IMAP **QUOTA** from the gestore (when the server supports it) is a thin bar on t
 | Attach store | File menu: pick a folder that already has `postclient.store.json`. Recovers mail + search after an AppData wipe. |
 | Move / Detach store | Copy the whole directory (or unregister it). The folder stays on disk when detached. |
 | Retention | **Settings -> Retention...**: days per folder (`0` = forever). Expired folder mail is moved to Trash after Get Messages. On Trash, `0` keeps it forever and a number of days permanently deletes older Trash. |
-| Background sync | **Settings -> Background sync**: a boot-time service (Windows service, Linux system systemd unit). It syncs every saved mailbox with nobody signed in. **Share this account** only lets other people on this PC open that mailbox. |
-| Shared account | **Account settings -> Share this account with other users on this PC**: that mailbox moves to the machine folder (`ProgramData\MaksIT\Postclient`, or `Public` when ProgramData is not writable; `/var/lib/maksit/postclient` on Linux; `/Users/Shared/MaksIT/Postclient` on macOS). Other users see it when they open Postclient. Passwords are not copied. |
-| Easy Migration | **File -> Easy Migration -> Create bundle...** asks for a passphrase twice in one window, then Save. The `.postbundle` holds mail, accounts, secrets, and the shared model folder. **Open bundle...** restores it into this PC's Postclient folders and rewrites store paths. Background sync stays off until you turn it on here. |
+| Background sync (host) | Installed with the app, not from Settings. **Windows setup** can install **Client**, **Server**, or both (default both) and starts the `MaksITPostclientSync` service when Server is selected (`MaksIT.PostClient.exe`). Silent: `postclient-{version}.exe InstallClient=1 InstallServer=0`. At Server install the host **picks a free loopback port** (default prefer 7843), writes `connection.json` + `pairing.txt`, and creates an **Api key**. **MSIX** ships `both` / `client` / `server` packages (Store uses both); MSIX does not register the Windows service — prefer setup exe for a local Api host. **Linux:** Flatpak is the client only; install the separate host tarball `postclient-api-{version}-linux-x64.tar.gz` (`sudo ./install.sh` or `sudo ./install.sh --port N`) for systemd sync at boot. Upgrade/uninstall replace or remove binaries but keep `%ProgramData%\MaksIT\Postclient` / `/var/lib/maksit/postclient`. |
+| Api connection | **Settings -> Connection…** shows the active Api port (read-only) and stores the Api key for this profile. Same on Windows and Linux: **Detect local Api** when machine files are readable, or paste `pairing.txt` from the host. Every Api call sends `Authorization: Bearer` plus the TLS thumbprint pin. The client does not change the host listen port. |
+| Shared store | Server mailboxes live in the machine folder (`ProgramData\MaksIT\Postclient`, or `Public` when ProgramData is not writable; `/var/lib/maksit/postclient` on Linux; `/Users/Shared/MaksIT/Postclient` on macOS). The Api service and every local UI on that PC use the same store. Local stores stay per Windows profile (see Shared PC above). |
+| Easy Migration | **File -> Easy Migration** can create a **client** bundle (local archives + this profile) or a **server** bundle (Api machine store: accounts, `configuration.json`, secrets, TLS). **Open bundle...** unlocks with the passphrase and restores only that scope. Legacy full bundles still restore both. After a server restore, restart or repair the Api service if it was running. |
 | Spam marks | **Mark as spam** remembers that message on this PC and teaches every mailbox, even after the message or mailbox is gone. Similar mail is only a hint. **Not spam** drops that memory and returns the message to Inbox. Moving mail into Junk does not teach the filter. **Settings -> Indices... -> Spam marks...** lists what was learned. |
-| Updates and logs | **Help -> Check for updates...** asks GitHub for the latest release and can download the package for this system. **Help -> Logs** opens a copyable window over the app log folder. **Help -> About** lists Info, Privacy, Security, and Support at maks-it.com. |
+| Updates and logs | Microsoft Store builds get updates from the Store. **Help -> Logs** opens a copyable window over the app log folder. **Help -> About** lists Info, Privacy, Security, and Support at maks-it.com. |
 | Rules | **Settings -> Rules**: **Import rules...** reads this app's JSON export or a legacy `.rwz` file. **Export rules...** writes JSON. Each rule is bound to an **account**; a move folder can live on another mailbox (including a store). They run on Get Messages, on import, and from **Run all rules**. |
 | Print | Readable HTML of the (optionally unwrapped) message |
 | Save PDF | Same content as a PDF |
@@ -238,7 +254,7 @@ Turn off a pack to hide its menus, columns, and account presets. Existing mailbo
 
 ## Getting started
 
-Install a build from [Releases](https://github.com/MAKS-IT-COM/maksit-postclient/releases): Windows portable zip and setup (`postclient-{version}.exe`, self-contained - no .NET SDK on the PC; default path `C:\Program Files\MaksIT\Postclient`), Linux Flatpak, macOS DMG (`osx-arm64` and `osx-x64`). Microsoft Store product ID `9N7F29XPK5W4` (listing after first submission). WinGet listing comes later from the same setup exe.
+Install a build from [Releases](https://github.com/MAKS-IT-COM/maksit-postclient/releases): Windows portable zip and setup (`postclient-{version}.exe`, self-contained - no .NET SDK on the PC; default path `C:\Program Files\MaksIT\Postclient`, includes Api + Windows service), Linux Flatpak (client) plus optional `postclient-api-{version}-linux-x64.tar.gz` (Api systemd host), macOS DMG (`osx-arm64` and `osx-x64`). Microsoft Store product ID `9N7F29XPK5W4` (listing after first submission). WinGet listing comes later from the same setup exe.
 
 Or from `src/`:
 
@@ -272,7 +288,7 @@ Uninstall: `flatpak uninstall --user eu.postclient.desktop` or `sudo flatpak uni
 
 If GNOME or KDE does not show a launcher icon, `flatpak run` may warn that `/var/lib/flatpak/exports/share` and `~/.local/share/flatpak/exports/share` are not on `XDG_DATA_DIRS`. Log out and back in once so the session picks up those paths.
 
-Linux uses X11/XWayland (Avalonia native Wayland still hangs on GNOME). The sandbox can read and write this app's config, data, and cache directories, and it uses the network for the mail server and Identity Hub sign-in. A file outside those directories is not visible to the sandbox. HTML mail shows the text body inside the sandbox, because WebKitGTK is a host library. Background sync and a mailbox shared with other users on the PC need a host install: the sandbox cannot install a system service or write `/var/lib/maksit/postclient`. AppStream and the desktop file live in [`data/`](data/).
+Linux uses X11/XWayland (Avalonia native Wayland still hangs on GNOME). The sandbox can read and write this app's config, data, and cache directories, and it uses the network for the mail server and Identity Hub sign-in. A file outside those directories is not visible to the sandbox. HTML mail shows the text body inside the sandbox, because WebKitGTK is a host library. Boot-time Api sync needs the separate host package (`postclient-api-*-linux-x64.tar.gz`): extract, then `sudo ./install.sh` or `sudo ./install.sh --port N` (upgrade: `sudo ./upgrade.sh`; uninstall binaries/service: `sudo ./uninstall.sh` — mail under `/var/lib/maksit/postclient` is kept). The host prints `pairing.txt` (port, BaseUrl, Api key); in Flatpak use **Settings -> Connection…** and paste that text (Detect usually cannot see `/var/lib`). Flatpak cannot install a system service. AppStream and the desktop file live in [`data/`](data/).
 
 ## FAQ
 
@@ -280,10 +296,10 @@ Linux uses X11/XWayland (Avalonia native Wayland still hangs on GNOME). The sand
 No. It is a desktop client for a mailbox you already have. The gestore or QTSP issues the envelope and the receipts. This app unwraps them and keeps the originals on the machine.
 
 **Does the archive leave this PC?**
-The local archive (`mail.db` and `.eml`) stays on this computer. IMAP and POP3 still store mail at the provider. Meaning search, when you turn it on, runs on this PC and does not upload messages.
+No upload to MaksIT. Local stores stay in this profile; server mailbox archives stay in the machine shared store with Api sync. IMAP and POP3 still store mail at the provider. Meaning search, when you turn it on, runs on this PC and does not upload messages.
 
 **Where are passwords stored?**
-Next to settings (`DPAPI` on Windows, file mode `600` on Linux and macOS), never in `settings.json`. Gmail and Microsoft 365 sign in through Identity Hub. The Hub tokens stay in `secrets.bin`.
+Next to settings or in the machine store (`DPAPI` on Windows, file mode `600` on Linux and macOS), never in `settings.json`. Gmail and Microsoft 365 sign in through Identity Hub. Profile `secrets.bin` is for local-only secrets; server Hub refresh lives in machine `service-secrets.bin` and is renewed by the Api.
 
 **Where are the installers?**
 [GitHub Releases](https://github.com/MAKS-IT-COM/maksit-postclient/releases). [Microsoft Store](https://apps.microsoft.com/store/detail/9N7F29XPK5W4?cid=DevShareMCLPCB) (product reserved; public page after submission).

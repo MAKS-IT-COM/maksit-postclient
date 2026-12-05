@@ -32,6 +32,8 @@ public sealed class SharedSecretStore : ISecretStore {
 
   /// <summary>
   /// Moves mailbox password and OAuth tokens from the user store into the shared store.
+  /// OAuth keys already present in the machine store win - a stale user Hub refresh must not
+  /// overwrite the Api host session (startup migration used to clobber good tokens every launch).
   /// </summary>
   public static Result PublishMailbox(ISecretStore user, string mailboxId) {
     ArgumentNullException.ThrowIfNull(user);
@@ -42,6 +44,14 @@ public sealed class SharedSecretStore : ISecretStore {
       var stored = user.Get(key);
       if (!stored.IsSuccess || string.IsNullOrWhiteSpace(stored.Value))
         continue;
+      if (IsOauthKey(key)) {
+        var existing = shared.Get(key);
+        if (existing.IsSuccess && !string.IsNullOrWhiteSpace(existing.Value)) {
+          user.Delete(key);
+          continue;
+        }
+      }
+
       var saved = shared.Put(key, stored.Value);
       if (!saved.IsSuccess)
         return saved;
@@ -50,6 +60,9 @@ public sealed class SharedSecretStore : ISecretStore {
 
     return Result.Ok();
   }
+
+  private static bool IsOauthKey(string key) =>
+    key.StartsWith("oauth:", StringComparison.OrdinalIgnoreCase);
 
   /// <summary>
   /// Moves mailbox password and OAuth tokens from the shared store back into the user store.

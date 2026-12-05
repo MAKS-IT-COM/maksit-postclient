@@ -19,26 +19,4 @@ public static class ArchiveFiles {
     Directory.CreateDirectory(dir);
     return Path.Combine(dir, uid + ".eml");
   }
-
-  public static string Hint() =>
-    UiLocale.Copy.ArchivePathHint(AppPaths.DataDirectory());
-
-  public static void ExportTo(string destDir) {
-    ArgumentException.ThrowIfNullOrWhiteSpace(destDir);
-    Directory.CreateDirectory(destDir);
-    var db = AppPaths.ArchiveDatabase();
-    if (File.Exists(db))
-      File.Copy(db, Path.Combine(destDir, "mail.db"), overwrite: true);
-    var objects = AppPaths.ObjectsDirectory();
-    if (Directory.Exists(objects))
-      CopyDirectory(objects, Path.Combine(destDir, "objects"));
-  }
-
-  private static void CopyDirectory(string source, string dest) {
-    Directory.CreateDirectory(dest);
-    foreach (var file in Directory.EnumerateFiles(source))
-      File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), overwrite: true);
-    foreach (var child in Directory.EnumerateDirectories(source))
-      CopyDirectory(child, Path.Combine(dest, Path.GetFileName(child)));
-  }
 }

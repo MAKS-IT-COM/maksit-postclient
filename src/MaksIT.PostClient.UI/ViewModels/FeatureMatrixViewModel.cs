@@ -43,11 +43,11 @@ public sealed partial class FeatureRowViewModel : ObservableObject {
 
 
 public sealed partial class FeatureMatrixViewModel : ObservableObject {
-  private readonly ConfigurationFileService _files;
+  private readonly AppConfigurationService _files;
   private readonly Action _applied;
   private bool _syncing;
 
-  public FeatureMatrixViewModel(ConfigurationFileService files, Action applied) {
+  public FeatureMatrixViewModel(AppConfigurationService files, Action applied) {
     _files = files;
     _applied = applied;
     Columns = AppRegion.All.Select(id => new FeatureRegionColumn(this, id)).ToList();

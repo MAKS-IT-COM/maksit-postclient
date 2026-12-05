@@ -8,3 +8,5 @@ global using MaksIT.PostClient.Shared.Localization;
 global using MaksIT.PostClient.Shared.Mail;
 global using MaksIT.PostClient.Shared.Upgrades;
 global using MaksIT.PostClient.Shared.Search;
+global using MaksIT.PostClient.Shared.Tls;
+global using MaksIT.PostClient.Shared.Migration;

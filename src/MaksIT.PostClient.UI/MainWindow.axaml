@@ -14,23 +14,10 @@
         MinWidth="960"
         MinHeight="640"
         KeyDown="OnWindowKeyDown">
-  <DockPanel LastChildFill="True">
-    <Border DockPanel.Dock="Bottom" Padding="8,5" Background="#15171a">
-      <Grid ColumnDefinitions="*,Auto">
-        <TextBlock Text="{Binding Status}" Classes="hint" TextTrimming="CharacterEllipsis" />
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16">
-          <TextBlock Text="{Binding SemanticLine}"
-                     Classes="hint"
-                     IsVisible="{Binding ShowSemanticLine}" />
-          <TextBlock Text="{Binding IndexLine}"
-                     Classes="hint"
-                     IsVisible="{Binding ShowIndexLine}" />
-          <TextBlock Text="{Binding FolderStats}" Classes="hint" />
-        </StackPanel>
-      </Grid>
-    </Border>
-
-    <Menu DockPanel.Dock="Top" Classes="mail-menu">
+  <!-- Grid * row (not DockPanel fill): DockPanel can measure the shell with infinite
+       height, so the folder sidebar grows with content and never scrolls. -->
+  <Grid RowDefinitions="Auto,Auto,*,Auto" ClipToBounds="True">
+    <Menu Grid.Row="0" Classes="mail-menu">
       <MenuItem Header="{Binding Copy.File}">
         <MenuItem Header="{Binding Copy.GetMessages}" Command="{Binding GetMessagesCommand}" />
         <MenuItem Header="{Binding Copy.Write}" Command="{Binding StartComposeCommand}" />
@@ -52,7 +39,8 @@
         <MenuItem Header="{Binding Copy.OpenArchiveFolder}" Command="{Binding OpenArchiveFolderCommand}" />
         <MenuItem Header="{Binding Copy.ExportArchive}" Command="{Binding ExportArchiveCommand}" />
         <MenuItem Header="{Binding Copy.EasyMigration}">
-          <MenuItem Header="{Binding Copy.CreateBundle}" Command="{Binding CreateBundleCommand}" />
+          <MenuItem Header="{Binding Copy.CreateClientBundle}" Command="{Binding CreateClientBundleCommand}" />
+          <MenuItem Header="{Binding Copy.CreateServerBundle}" Command="{Binding CreateServerBundleCommand}" />
           <MenuItem Header="{Binding Copy.OpenBundle}" Command="{Binding OpenBundleCommand}" />
         </MenuItem>
         <Separator />
@@ -138,20 +126,19 @@
         <MenuItem Header="{Binding Copy.NewAccount}" Command="{Binding NewMailboxCommand}" />
         <MenuItem Header="{Binding Copy.AccountSettings}" Command="{Binding OpenAccountSettingsCommand}" />
         <Separator />
+        <MenuItem Header="{Binding Copy.Connection}" Command="{Binding OpenConnectionCommand}" />
         <MenuItem Header="{Binding Copy.Rules}" Command="{Binding OpenRulesCommand}" />
-        <MenuItem Header="{Binding Copy.SemanticSearch}" Command="{Binding OpenSemanticSearchCommand}" />
+        <MenuItem Header="{Binding Copy.SemanticSearch}" Command="{Binding OpenIndicesCommand}" />
         <MenuItem Header="{Binding Copy.Retention}" Command="{Binding OpenRetentionCommand}" />
         <MenuItem Header="{Binding Copy.Features}" Command="{Binding OpenFeaturesCommand}" />
-        <MenuItem Header="{Binding BackgroundSyncLabel}" Command="{Binding ToggleBackgroundSyncCommand}" />
       </MenuItem>
       <MenuItem Header="{Binding Copy.Help}">
-        <MenuItem Header="{Binding Copy.CheckUpdates}" Command="{Binding CheckForUpdatesCommand}" />
         <MenuItem Header="{Binding Copy.Logs}" Command="{Binding ShowLogsCommand}" />
         <MenuItem Header="{Binding Copy.About}" Command="{Binding ShowAboutCommand}" />
       </MenuItem>
     </Menu>
 
-    <Border DockPanel.Dock="Top" Classes="mail-toolbar">
+    <Border Grid.Row="1" Classes="mail-toolbar">
       <StackPanel Orientation="Horizontal" Spacing="4">
         <Button Content="{Binding Copy.GetMessages}" Classes="mail-tool" Command="{Binding GetMessagesCommand}" />
         <Button Content="{Binding Copy.Write}" Classes="mail-tool" Command="{Binding StartComposeCommand}" />
@@ -167,7 +154,28 @@
       </StackPanel>
     </Border>
 
-    <views:MailShellView />
-  </DockPanel>
+    <views:MailShellView Grid.Row="2"
+                         HorizontalAlignment="Stretch"
+                         VerticalAlignment="Stretch"
+                         ClipToBounds="True" />
+
+    <Border Grid.Row="3" Padding="8,5" Background="#15171a">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Text="{Binding Status}" Classes="hint" TextTrimming="CharacterEllipsis" />
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="16">
+          <TextBlock Text="{Binding ApiPortLine}"
+                     Classes="hint"
+                     IsVisible="{Binding ShowApiPortLine}" />
+          <TextBlock Text="{Binding SemanticLine}"
+                     Classes="hint"
+                     IsVisible="{Binding ShowSemanticLine}" />
+          <TextBlock Text="{Binding IndexLine}"
+                     Classes="hint"
+                     IsVisible="{Binding ShowIndexLine}" />
+          <TextBlock Text="{Binding FolderStats}" Classes="hint" />
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
 </Window>
 

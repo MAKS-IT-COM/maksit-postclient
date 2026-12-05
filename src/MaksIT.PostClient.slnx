@@ -1,6 +1,9 @@
 <Solution>
+  <Project Path="MaksIT.PostClient/MaksIT.PostClient.csproj" />
+  <Project Path="MaksIT.PostClient.Contracts/MaksIT.PostClient.Contracts.csproj" />
+  <Project Path="MaksIT.PostClient.Engine/MaksIT.PostClient.Engine.csproj" />
   <Project Path="MaksIT.PostClient.Client/MaksIT.PostClient.Client.csproj" />
   <Project Path="MaksIT.PostClient.Shared/MaksIT.PostClient.Shared.csproj" />
-  <Project Path="MaksIT.PostClient.UI/MaksIT.PostClient.UI.csproj" />
+  <Project DefaultStartup="true" Path="MaksIT.PostClient.UI/MaksIT.PostClient.UI.csproj" />
   <Project Path="MaksIT.PostClient.Tests/MaksIT.PostClient.Tests.csproj" />
 </Solution>

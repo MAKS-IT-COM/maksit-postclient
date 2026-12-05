@@ -109,6 +109,9 @@
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
     <Setter Property="AcceptsReturn" Value="True" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+    <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
   </Style>
   <Style Selector="TextBox.reading-source">
     <Setter Property="FontFamily" Value="Consolas, Ubuntu Mono, monospace" />
@@ -272,9 +275,22 @@
   <Style Selector="TextBlock.folder-meta">
     <Setter Property="MinHeight" Value="16" />
   </Style>
+  <Style Selector="ProgressBar.folder-quota">
+    <Setter Property="Height" Value="3" />
+    <Setter Property="MinHeight" Value="3" />
+    <Setter Property="MaxHeight" Value="3" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="TextBlock.reauth">
+    <Setter Property="Foreground" Value="#E8A838" />
+  </Style>
   <Style Selector="TreeView">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
+    <!-- Top (not Stretch): Stretch inside ScrollViewer sizes to the viewport and never scrolls. -->
+    <Setter Property="VerticalAlignment" Value="Top" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
   </Style>
   <Style Selector="TreeViewItem">
     <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />

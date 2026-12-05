@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Avalonia.Interactivity;
+using MaksIT.PostClient.UI.Layout;
 using MaksIT.PostClient.UI.ViewModels;
 
 
@@ -11,12 +12,14 @@ namespace MaksIT.PostClient.UI.Views.Mail;
 
 
 public partial class MessageListView : UserControl {
-  private MainViewModel? _model;
+  private MessageListViewModel? _list;
   private Point _dragOrigin;
   private MessageRowViewModel? _dragRow;
   private PointerPressedEventArgs? _dragPress;
   private bool _dragging;
   private bool _syncingSelection;
+  private bool _constrainingHost;
+  private double _lastHostHeight;
 
   public MessageListView() {
     InitializeComponent();
@@ -24,6 +27,12 @@ public partial class MessageListView : UserControl {
       InputElement.PointerPressedEvent,
       OnPointerPressed,
       RoutingStrategies.Tunnel,
+      true);
+    // Track move on the pane too: leaving the grid must still start DoDragDrop.
+    AddHandler(
+      InputElement.PointerMovedEvent,
+      OnPointerMoved,
+      RoutingStrategies.Tunnel | RoutingStrategies.Bubble,
       true);
     MessagesGrid.AddHandler(
       InputElement.PointerMovedEvent,
@@ -36,26 +45,65 @@ public partial class MessageListView : UserControl {
       RoutingStrategies.Bubble,
       true);
     MessagesGrid.AddHandler(InputElement.KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
-    DataContextChanged += (_, _) => Hook(DataContext as MainViewModel);
-    Hook(DataContext as MainViewModel);
+    DataContextChanged += (_, _) => Hook(DataContext as MessageListViewModel);
+    SizeChanged += (_, _) => ConstrainMessagesHost();
+    LayoutUpdated += (_, _) => ConstrainMessagesHost();
+    Loaded += (_, _) => ConstrainMessagesHost();
+    Hook(DataContext as MessageListViewModel);
   }
 
-  private void Hook(MainViewModel? model) {
-    if (ReferenceEquals(_model, model))
+  protected override Size MeasureOverride(Size availableSize) {
+    var limit = MailLayoutClamp.CapHeight(availableSize, this);
+    var measured = base.MeasureOverride(limit);
+    var width = double.IsInfinity(availableSize.Width) ? measured.Width : availableSize.Width;
+    var height = double.IsInfinity(availableSize.Height) || availableSize.Height <= 0
+      ? limit.Height
+      : Math.Min(availableSize.Height, limit.Height);
+
+    return new Size(width, height);
+  }
+
+  private void ConstrainMessagesHost() {
+    if (_constrainingHost || MessagesHost is null || Bounds.Height <= 0)
       return;
 
-    if (_model is not null) {
-      _model.PropertyChanged -= OnModelPropertyChanged;
-      _model.MessageListSelectionRestoreRequested -= RestoreSelection;
+    // Explicit host height so DataGrid gets a finite viewport while rows bind.
+    var filterHeight = FilterBar?.Bounds.Height ?? 0;
+    var height = Math.Floor(Bounds.Height - filterHeight);
+    if (height < 40 || Math.Abs(_lastHostHeight - height) < 0.5)
+      return;
+
+    _constrainingHost = true;
+
+    try {
+      _lastHostHeight = height;
+      MessagesHost.MaxHeight = height;
+      MessagesHost.Height = height;
+    }
+    finally {
+      _constrainingHost = false;
+    }
+  }
+
+  private MainViewModel? Shell =>
+    _list?.Shell;
+
+  private void Hook(MessageListViewModel? list) {
+    if (ReferenceEquals(_list, list))
+      return;
+
+    if (_list is not null) {
+      _list.Shell.PropertyChanged -= OnModelPropertyChanged;
+      _list.MessageListSelectionRestoreRequested -= RestoreSelection;
     }
 
-    _model = model;
+    _list = list;
 
-    if (_model is null)
+    if (_list is null)
       return;
 
-    _model.PropertyChanged += OnModelPropertyChanged;
-    _model.MessageListSelectionRestoreRequested += RestoreSelection;
+    _list.Shell.PropertyChanged += OnModelPropertyChanged;
+    _list.MessageListSelectionRestoreRequested += RestoreSelection;
     ApplyColumnHeaders();
   }
 
@@ -67,10 +115,10 @@ public partial class MessageListView : UserControl {
   }
 
   private void ApplyColumnHeaders() {
-    if (DataContext is not MainViewModel vm)
+    if (_list is null)
       return;
 
-    var copy = vm.Copy;
+    var copy = _list.Copy;
 
     foreach (var column in MessagesGrid.Columns) {
       column.Header = (column.Tag as string) switch {
@@ -90,8 +138,8 @@ public partial class MessageListView : UserControl {
         _ => column.Header
       };
       column.IsVisible = (column.Tag as string) switch {
-        "Delivery" => vm.UseDeliveryColumn,
-        "Type" => vm.UseTypeColumn,
+        "Delivery" => _list.UseDeliveryColumn,
+        "Type" => _list.UseTypeColumn,
         _ => true
       };
     }
@@ -109,14 +157,14 @@ public partial class MessageListView : UserControl {
   }
 
   private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e) {
-    if (_syncingSelection || DataContext is MainViewModel { IsSyncingMessageList: true })
+    if (_syncingSelection || _list is { IsSyncingMessageList: true })
       return;
 
     SyncSelectionFromGrid();
   }
 
   private void RestoreSelection() {
-    if (DataContext is not MainViewModel vm)
+    if (_list is null)
       return;
 
     _syncingSelection = true;
@@ -124,7 +172,7 @@ public partial class MessageListView : UserControl {
     try {
       MessagesGrid.SelectedItems.Clear();
 
-      foreach (var row in vm.VisibleSelectedMessages())
+      foreach (var row in _list.VisibleSelectedMessages())
         MessagesGrid.SelectedItems.Add(row);
     }
     finally {
@@ -133,31 +181,31 @@ public partial class MessageListView : UserControl {
   }
 
   private void SyncSelectionFromGrid() {
-    if (DataContext is not MainViewModel vm)
+    if (_list is null)
       return;
 
-    vm.SetSelectedMessages(LiveGridRows());
+    _list.SetSelectedMessages(LiveGridRows());
   }
 
   private List<MessageRowViewModel> LiveGridRows() {
-    if (DataContext is not MainViewModel vm)
+    if (_list is null)
       return [];
 
     var keys = MessagesGrid.SelectedItems.OfType<MessageRowViewModel>().Select(row => row.Key);
 
-    return MailMessageList.Resolve(keys, vm.VisibleMessages, row => row.Key).ToList();
+    return MailMessageList.Resolve(keys, _list.VisibleMessages, row => row.Key).ToList();
   }
 
   private void OnPointerReleased(object? sender, PointerReleasedEventArgs e) {
-    if (_dragging || _syncingSelection || DataContext is MainViewModel { IsSyncingMessageList: true })
+    if (_dragging || _syncingSelection || _list is { IsSyncingMessageList: true })
       return;
 
     SyncSelectionFromGrid();
   }
 
   private void OnToggleFlagClick(object? sender, RoutedEventArgs e) {
-    if (DataContext is MainViewModel vm && sender is Button { DataContext: MessageRowViewModel row })
-      vm.ToggleFlagCommand.Execute(row);
+    if (_list is not null && sender is Button { DataContext: MessageRowViewModel row })
+      _list.ToggleFlagCommand.Execute(row);
   }
 
   private void OnDoubleTapped(object? sender, TappedEventArgs e) {
@@ -166,8 +214,8 @@ public partial class MessageListView : UserControl {
 
     var row = RowAt(e.Source);
 
-    if (DataContext is MainViewModel vm && row is not null)
-      vm.OpenMessageWindowCommand.Execute(row);
+    if (_list is not null && row is not null)
+      _list.OpenMessageWindowCommand.Execute(row);
   }
 
   private void OnPointerPressed(object? sender, PointerPressedEventArgs e) {
@@ -178,7 +226,7 @@ public partial class MessageListView : UserControl {
     if (e.Source is Button)
       return;
 
-    if (DataContext is not MainViewModel vm || vm.SelectedFolder is null)
+    if (_list is null)
       return;
 
     if (MailDrag.HasSelectionModifier(e.KeyModifiers))
@@ -189,7 +237,10 @@ public partial class MessageListView : UserControl {
 
     var row = RowAt(e.Source);
 
-    if (row is null)
+    if (row is null
+        || string.IsNullOrWhiteSpace(row.MailboxId)
+        || string.IsNullOrWhiteSpace(row.Header.Folder)
+        || row.Header.Folder.Equals(FolderNodeViewModel.AllEmailsId, StringComparison.OrdinalIgnoreCase))
       return;
 
     _dragOrigin = e.GetPosition(this);
@@ -213,7 +264,19 @@ public partial class MessageListView : UserControl {
     if (Math.Abs(point.X - _dragOrigin.X) < 8 && Math.Abs(point.Y - _dragOrigin.Y) < 8)
       return;
 
-    if (DataContext is not MainViewModel vm || vm.SelectedMailbox is null || vm.SelectedFolder is null) {
+    if (_list is null) {
+      _dragRow = null;
+      _dragPress = null;
+
+      return;
+    }
+
+    var mailboxId = _dragRow.MailboxId;
+    var folder = _dragRow.Header.Folder;
+
+    if (string.IsNullOrWhiteSpace(mailboxId)
+        || string.IsNullOrWhiteSpace(folder)
+        || folder.Equals(FolderNodeViewModel.AllEmailsId, StringComparison.OrdinalIgnoreCase)) {
       _dragRow = null;
       _dragPress = null;
 
@@ -221,7 +284,7 @@ public partial class MessageListView : UserControl {
     }
 
     _dragging = true;
-    var ids = vm.DragMessageIds(_dragRow);
+    var ids = _list.DragMessageIds(_dragRow);
 
     if (ids.Count == 0) {
       _dragging = false;
@@ -234,7 +297,7 @@ public partial class MessageListView : UserControl {
     var transfer = new DataTransfer();
     transfer.Add(DataTransferItem.Create(
       MailDrag.Messages,
-      MailDragPayload.PackMessages(vm.SelectedMailbox.Id, vm.SelectedFolder.FullName, ids)));
+      MailDragPayload.PackMessages(mailboxId, folder, ids)));
 
     try {
       await DragDrop.DoDragDropAsync(_dragPress, transfer, DragDropEffects.Move | DragDropEffects.Copy);
@@ -249,7 +312,7 @@ public partial class MessageListView : UserControl {
   }
 
   private void OnContextRequested(object? sender, ContextRequestedEventArgs e) {
-    if (DataContext is not MainViewModel vm)
+    if (_list is null)
       return;
 
     var row = RowAt(e.Source);
@@ -260,31 +323,31 @@ public partial class MessageListView : UserControl {
     var live = LiveGridRows();
 
     if (live.Any(item => item.Key == row.Key))
-      vm.SetSelectedMessages(live);
+      _list.SetSelectedMessages(live);
     else
-      vm.SetSelectedMessages([row]);
+      _list.SetSelectedMessages([row]);
 
     RestoreSelection();
   }
 
   private void OnMenuOpening(object? sender, EventArgs e) {
-    if (sender is not MenuFlyout flyout || DataContext is not MainViewModel vm)
+    if (sender is not MenuFlyout flyout || _list is null)
       return;
 
     var live = LiveGridRows();
 
     if (live.Count > 0)
-      vm.SetSelectedMessages(live);
+      _list.SetSelectedMessages(live);
     else {
-      vm.SetSelectedMessages(vm.VisibleSelectedMessages());
+      _list.SetSelectedMessages(_list.VisibleSelectedMessages());
       RestoreSelection();
     }
 
-    vm.RefreshMessageMenu();
+    _list.RefreshMessageMenu();
     MenuItem? move = null;
 
     foreach (var item in flyout.Items) {
-      if (item is MenuItem menu && string.Equals(menu.Header as string, vm.Copy.MoveTo, StringComparison.Ordinal))
+      if (item is MenuItem menu && string.Equals(menu.Header as string, _list.Copy.MoveTo, StringComparison.Ordinal))
         move = menu;
     }
 
@@ -293,10 +356,10 @@ public partial class MessageListView : UserControl {
 
     move.Items.Clear();
 
-    foreach (var folder in vm.Folders) {
+    foreach (var folder in _list.Folders) {
       move.Items.Add(new MenuItem {
         Header = folder.Line,
-        Command = vm.MoveToFolderCommand,
+        Command = _list.MoveToFolderCommand,
         CommandParameter = folder
       });
     }
@@ -306,10 +369,10 @@ public partial class MessageListView : UserControl {
     if (e.Handled || e.Key != Key.Delete || IsTextInput())
       return;
 
-    if (DataContext is not MainViewModel vm || !vm.DeleteMessagesCommand.CanExecute(null))
+    if (_list is null || !_list.DeleteMessagesCommand.CanExecute(null))
       return;
 
-    vm.DeleteMessagesCommand.Execute(null);
+    _list.DeleteMessagesCommand.Execute(null);
     e.Handled = true;
   }
 

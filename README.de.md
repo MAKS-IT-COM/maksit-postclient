@@ -11,7 +11,7 @@
 
 Die Programmoberfläche ist Englisch, Italienisch, Französisch, Deutsch oder Spanisch. Diese Dokumente beschreiben denselben Open-Source-**Desktop-Mailclient** für alle, die **posta elettronica certificata (PEC)**, **eIDAS registered electronic mail (REM)** und gewöhnliche **IMAP- / POP3- / SMTP-Post** unter Windows, Linux und macOS senden und aufbewahren.
 
-Postclient ist ein **lokaler Mailclient**, keine Webmail. Er spricht IMAP, POP3 und SMTP mit vorhandenen Konten: Gmail, Microsoft 365, italienische **PEC** bei einem qualifizierten Gestore (Aruba, InfoCert Legalmail, Namirial, Poste Italiane, Register.it, Libero und IMAP mit eigener Domain) sowie europäische **REM**, wenn der Betreiber IMAP/SMTP anbietet. Nachweise bleiben auf diesem PC als `.eml` plus durchsuchbares SQLite-Archiv.
+Postclient ist ein **lokaler Mailclient**, keine Webmail. Er spricht IMAP, POP3 und SMTP mit vorhandenen Konten: Gmail, Microsoft 365, italienische **PEC** bei einem qualifizierten Gestore (Aruba, InfoCert Legalmail, Namirial, Poste Italiane, Register.it, Libero und IMAP mit eigener Domain) sowie europäische **REM**, wenn der Betreiber IMAP/SMTP anbietet. Archive bleiben auf dem Rechner (Profil für lokale Stores; gemeinsamer Maschinenordner für Server-Postfächer, die die Postclient-Api synchronisiert) als `.eml` plus durchsuchbares SQLite.
 
 Es ist **kein** qualifizierter Vertrauensdiensteanbieter (QTSP), **kein** PEC-Betreiber, **keine** Zeitstempelstelle und **kein** Cloud-Postfach. Umschläge und Nachweise stellt der Gestore / QTSP aus. Dieses Programm öffnet sie, zeigt den Zustellnachweis und behält die Originale auf dem Rechner.
 
@@ -35,7 +35,7 @@ Desktop- und Webmail behandeln einen PEC-**Umschlag** oder einen ETSI-REM-Nachwe
 - **Fascicolo originaler `.eml`** — ausgewählte Nachrichten als Dateien exportieren, die Notar, Behörde, Bank oder Gericht aufbewahren können.
 - **Von ist eine Postfachauswahl** — keine frei eingetippte Absenderadresse; Versand nutzt die SMTP-Identität des verbundenen Kontos.
 - **Mandatskennzeichen auf diesem PC** — WEG, Mandantenakte, Steuerbescheid. Kennzeichen sind lokal, keine Kanzlei-Datenbank im Netz.
-- **Lokales Archiv des ganzen Ordners** — Nachrichten abrufen speichert den **gesamten IMAP-Ordner** in `mail.db` plus `.eml` auf der Platte (kein Last-N-Fenster). FTS über Betreff, Text, PDF-/XML-/HTML-/CSV-/JSON-Anlagen und Kennzeichen.
+- **Lokales Archiv des ganzen Ordners** — Nachrichten abrufen (über die **Postclient-Api** für Server-Postfächer) indexiert den **gesamten IMAP-Ordner** in `mail.db` plus `.eml` auf der Platte (kein Last-N-Fenster). FTS über Betreff, Text, PDF-/XML-/HTML-/CSV-/JSON-Anlagen und Kennzeichen.
 - **Bedeutungssuche auf dem Gerät (RAG)** — optionales EmbeddingGemma 300M unter **Einstellungen → Indizes…**. Vektoren bleiben in `mail.db`. Mail verlässt den Rechner nicht. Stichwort- und Bedeutungsindex neu aufbauen oder reparieren.
 - **Regeln über Postfächer hinweg** — verschieben, löschen, kennzeichnen, etikettieren; der Zielordner kann auf einem anderen Konto liegen, auch auf einem **Ordnerspeicher**. Import von JSON oder einer älteren `.rwz`-Datei; Export ist JSON.
 - **Ordnerspeicher** — Verzeichnis mit `.eml` und eigener `mail.db` anlegen, anhängen, verschieben oder lösen. **PST/OST importieren…** kopiert die Post in einen Speicher; die `.pst` ist kein Postfach. Standardpfad: `%LocalAppData%\Postclient\stores\{Name}` (portabel: `{Installation}/data/stores/{Name}`).
@@ -75,7 +75,7 @@ Mehrere Postfächer sind speicherbar. Profile füllen Hosts und Ports:
 
 Zertifizierte IMAP-Postfächer nutzen das Gestore-Passwort oder ein App-Passwort bei 2FA. **De-Mail** ist in der Regel **kein** IMAP. Dasselbe gilt für **AR24** (Frankreich), **IncaMail** (Schweiz) und **Lleida** (Spanien). Hat der Betreiber IMAP/POP3-Hosts genannt, wählen Sie **IMAP / POP3**. Sonst öffnet dieser Client das Postfach nicht; ETSI-REM-Nachweise auf importierten `.eml` kann er trotzdem anzeigen.
 
-Gmail und Microsoft 365 laufen über **Identity Hub** (`https://identity.maks-it.com`, App-Id `MaksIT.PostClient`). Kontoeinstellungen öffnen `/desktop-login?provider=Google|Microsoft&app=MaksIT.PostClient`. Hub-JWT und Refresh-Token bleiben in `secrets.bin`; IMAP nutzt ein kurzlebiges Mailbox-Token (XOAUTH2). Beim Verbinden erneuert der Client die Hub-Sitzung aus dem Refresh-Token, damit Gmail und Outlook nach dem Beenden angemeldet bleiben. Hat ein älterer Build nur das JWT gespeichert, einmal neu in den Kontoeinstellungen anmelden. Override: `POSTCLIENT_IDENTITY_HUB`. Passwort bleibt für PEC und generisches IMAP gültig.
+Gmail und Microsoft 365 laufen über **Identity Hub** (`https://identity.maks-it.com`, App-Id `MaksIT.PostClient`). Kontoeinstellungen öffnen `/desktop-login?provider=Google|Microsoft&app=MaksIT.PostClient`. Die Desktop-UI schließt den Hub-Login ab und sendet ihn an die Api; **der Api-Host** speichert und erneuert Hub-Sitzungen für Server-Postfächer. Profil-`secrets.bin` ist für lokale Secrets; veröffentlichtes/Server-OAuth liegt in `service-secrets.bin` / Shared Store. IMAP nutzt ein kurzlebiges Mailbox-Token (XOAUTH2). Hat ein älterer Build nur das JWT gespeichert, einmal neu in den Kontoeinstellungen anmelden. Override: `POSTCLIENT_IDENTITY_HUB`. Passwort bleibt für PEC und generisches IMAP gültig.
 
 Passwörter und OAuth-Refresh-Token liegen neben den Einstellungen (`DPAPI` unter Windows, Dateimodus `600` unter Linux/macOS), nie in `settings.json`.
 
@@ -144,15 +144,14 @@ Fedora: `gtk3 webkit2gtk4.1 libsoup3`.
 
 Die Suche (aktueller Ordner) umfasst Betreff, Text, Anlagentext (PDF sowie text/XML/HTML/CSV/JSON), Mandatskennzeichen und Bedeutung, sobald das Modell bereit ist. Das Suchfeld hat ein ×, das den Text löscht. Kennzeichen existieren nur auf diesem PC.
 
-Das Archiv liegt **nur auf diesem PC**. Datei → Archivordner öffnen / Archiv exportieren kopiert `mail.db` und die `.eml`. Pfade:
+Archive bleiben auf dem Rechner und werden nicht zu MaksIT hochgeladen. **Lokale Stores** liegen in diesem Profil; **Server-Postfächer** nutzen den gemeinsamen Maschinen-Store (Api-Sync). Datei → Archivordner öffnen zeigt den Pfad des gewählten Postfachs. Archiv exportieren kopiert nur einen **lokalen Store**; für den Api-Maschinen-Store **Easy Migration → Server-Bundle erstellen…** verwenden.
 
-| OS | Konfiguration | Daten |
-|--|--|--|
-| Windows | `%AppData%\Postclient\` | `%LocalAppData%\Postclient\` |
-| Linux | `~/.config/postclient/` | `~/.local/share/postclient/` |
-| macOS | `~/Library/Application Support/Postclient/` | dasselbe |
+| Bereich | Windows | Linux | macOS |
+|--|--|--|--|
+| Client-Profil (Konfig / lokale Stores) | `%LocalAppData%\MaksIT\Postclient\` | `~/.local/share/postclient/` | `~/Library/Application Support/Postclient/` |
+| Gemeinsamer Maschinen-Store (Server-Post + Api) | `%ProgramData%\MaksIT\Postclient\` | `/var/lib/maksit/postclient/` | `/Users/Shared/MaksIT/Postclient/` |
 
-Override: `POSTCLIENT_CONFIG` / `POSTCLIENT_DATA_DIR`. Das portable Windows-Zip mit `installType: portable` in `settings.json` hält die Konfiguration neben der EXE.
+Profil-Override: `POSTCLIENT_CONFIG` / `POSTCLIENT_DATA_DIR`. Das portable Windows-Zip mit `installType: portable` in `settings.json` hält die Konfiguration neben der EXE.
 
 Das IMAP-**QUOTA** des Gestore (wenn der Server es anbietet) steht in der Statusleiste. Das ist der Speicher beim Betreiber, kein Cloud-Speicher dieser Anwendung.
 
@@ -171,7 +170,7 @@ Das IMAP-**QUOTA** des Gestore (wenn der Server es anbietet) steht in der Status
 | Geteiltes Konto | **Kontoeinstellungen → Dieses Konto mit anderen Benutzern dieses PCs teilen**: das Postfach zieht in den Maschinenordner (`ProgramData\MaksIT\Postclient`, oder `Public`, wenn ProgramData nicht beschreibbar ist; `/var/lib/maksit/postclient` unter Linux; `/Users/Shared/MaksIT/Postclient` unter macOS). Andere Benutzer sehen es, wenn sie Postclient öffnen. Kennwörter werden nicht kopiert. |
 | Easy Migration | **Datei → Easy Migration → Bundle erstellen…** fragt die Passphrase zweimal im selben Fenster, dann Speichern. Das `.postbundle` enthält Post, Konten, Geheimnisse und den gemeinsamen Modellordner. **Bundle öffnen…** stellt es auf diesem PC wieder her und schreibt Speicherpfade um. Die Hintergrundsync bleibt aus. |
 | Spam-Markierungen | **Als Spam markieren** merkt sich diese Nachricht auf diesem PC und lehrt jedes Postfach, auch nachdem Nachricht oder Postfach weg sind. Ähnliche Post ist nur ein Hinweis. **Kein Spam** löscht diese Erinnerung und legt die Nachricht zurück in den Posteingang. Verschieben nach Junk lehrt den Filter nicht. **Einstellungen → Indizes… → Spam-Markierungen…** listet, was gelernt wurde. |
-| Updates und Protokoll | **Hilfe → Nach Updates suchen…** fragt GitHub nach der neuesten Version und kann das Paket für dieses System laden. **Hilfe → Protokoll** öffnet ein kopierbares Fenster über den Protokollordner. **Hilfe → Über Postclient** listet Info, Privacy, Security und Support auf maks-it.com. |
+| Updates und Protokoll | Microsoft-Store-Builds erhalten Updates über den Store. **Hilfe → Protokoll** öffnet ein kopierbares Fenster über den Protokollordner. **Hilfe → Über Postclient** listet Info, Privacy, Security und Support auf maks-it.com. |
 | Regeln | **Einstellungen → Regeln**: **Regeln importieren…** liest den JSON-Export dieser App oder eine ältere `.rwz`-Datei. **Regeln exportieren…** schreibt JSON. Jede Regel gehört zu einem **Konto**; ein Zielordner kann auf einem anderen Postfach liegen (auch einem Speicher). Sie laufen beim Abrufen, beim Import und unter **Alle Regeln ausführen**. |
 | Drucken | Lesbares HTML der (ggf. ausgepackten) Nachricht |
 | PDF speichern | Derselbe Inhalt als PDF |

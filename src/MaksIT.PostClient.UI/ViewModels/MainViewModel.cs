@@ -11,7 +11,7 @@ namespace MaksIT.PostClient.UI.ViewModels;
 
 
 public partial class MainViewModel : ObservableObject, IAsyncDisposable {
-  private readonly ConfigurationFileService _files;
+  private readonly AppConfigurationService _files;
   private readonly ISecretStore _secrets;
   private readonly IMailSessionFactory _sessions;
   private readonly IMailAuthService _auth;
@@ -19,13 +19,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private readonly MailArchiveCatalog _archive;
   private readonly MailWorkerClient _worker;
   private readonly ISemanticSearchService _semantic;
-  private readonly IAppUpdateService _updates;
   private readonly Dictionary<string, IMailSession> _connections = new(StringComparer.OrdinalIgnoreCase);
-  private readonly Dictionary<string, IMailSession> _syncConnections = new(StringComparer.OrdinalIgnoreCase);
-  private readonly Dictionary<string, int> _syncGen = new(StringComparer.OrdinalIgnoreCase);
-  private readonly Dictionary<string, DateTimeOffset> _syncFailUtc = new(StringComparer.OrdinalIgnoreCase);
-  private readonly HashSet<string> _syncOpening = new(StringComparer.OrdinalIgnoreCase);
   private readonly Dictionary<string, List<FolderRowViewModel>> _foldersByMailbox = new(StringComparer.OrdinalIgnoreCase);
+  private readonly Dictionary<string, MailboxQuota> _quotaByMailbox = new(StringComparer.OrdinalIgnoreCase);
   private readonly HashSet<string> _connecting = new(StringComparer.OrdinalIgnoreCase);
   private CancellationTokenSource? _work;
   private CancellationTokenSource? _readingLoad;
@@ -56,11 +52,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private bool _applyingProvider;
   private bool _accountSettingsOpen;
   private bool _syncingBodyKind;
-  private bool _updateBusy;
   private string _bodyPreference = MailBodyKind.Html;
   private string _listSortHeader = "Date";
   private bool _listSortDescending = true;
   private OAuthTokenSet? _pendingOauth;
+  private string? _pendingHubJson;
+  private string? _pendingHubKind;
+  private PostClientApiClient? _api;
 
   public ISemanticSearchService SemanticSearch =>
     _semantic;
@@ -239,9 +237,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private string practiceLabel = "";
 
   [ObservableProperty]
-  private string backgroundSyncLabel = "";
-
-  [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(ShowIndexLine))]
   private string indexLine = "";
 
@@ -259,11 +254,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
 
   public ObservableCollection<FolderRowViewModel> Folders { get; } = [];
 
-  public ObservableCollection<FolderNodeViewModel> FolderTree { get; } = [];
+  /// <summary>Folder tree owned by FolderPaneViewModel (mail-surface split).</summary>
+  public ObservableCollection<FolderNodeViewModel> FolderTree =>
+    FolderPane.FolderTree;
 
-  public ObservableCollection<MessageRowViewModel> Messages { get; } = [];
+  /// <summary>Message rows owned by MessageListViewModel (mail-surface split).</summary>
+  public ObservableCollection<MessageRowViewModel> Messages =>
+    MessageList.Messages;
 
-  public ObservableCollection<MessageRowViewModel> VisibleMessages { get; } = [];
+  public ObservableCollection<MessageRowViewModel> VisibleMessages =>
+    MessageList.VisibleMessages;
 
   public ObservableCollection<MailFileAttachment> ReadingFiles { get; } = [];
 
@@ -405,7 +405,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
 
   public event Action? FeaturesRequested;
 
-  public event Action? SemanticSearchRequested;
+  public event Action? ConnectionRequested;
+
+  public event Action? IndicesRequested;
 
   public event Action? MessageListSelectionRestoreRequested;
 
@@ -471,15 +473,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   public event Action<byte[], string>? SaveAttachmentsZipRequested;
 
   public MainViewModel(
-    ConfigurationFileService files,
+    AppConfigurationService files,
     ISecretStore secrets,
     IMailSessionFactory sessions,
     IMailAuthService auth,
     ISentReceiptStore receipts,
     MailArchiveCatalog archive,
     MailWorkerClient worker,
-    ISemanticSearchService semantic,
-    IAppUpdateService updates) {
+    ISemanticSearchService semantic) {
     _files = files;
     _secrets = secrets;
     _sessions = sessions;
@@ -488,21 +489,20 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     _archive = archive;
     _worker = worker;
     _semantic = semantic;
-    _updates = updates;
     _indexHold = new StatusLineHold(line => IndexLine = line);
     _semanticHold = new StatusLineHold(line => SemanticLine = line);
     files.Current.EnsureDefaults();
     if (SharedMailboxStore.MergeMissing(files.Current))
       files.Save(files.Current);
     EnrollAll(files.Current);
-    PstStoreUpgrade.Apply(files, archive);
+    PstStoreUpgrade.Apply(files.MachineFiles, archive);
+    files.Reload();
     LegacyArchiveUpgrade.Apply(files.Current.Mailboxes);
     archive.OpenAll(files.Current.Mailboxes);
     FeatureGate.Use(files.Current.Features);
     UiLocale.Apply(files.Current.Language);
     copy = UiLocale.Copy;
     status = copy.AddMailboxThenGet;
-    backgroundSyncLabel = BackgroundSyncCaption(copy);
     unwrapEnvelope = files.Current.UnwrapEnvelope;
     groupConversations = files.Current.GroupConversations;
     blockRemoteContent = files.Current.BlockRemoteContent;
@@ -522,6 +522,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     editorGoogleClientId = files.Current.GoogleClientId;
     editorGoogleClientSecret = StoredGoogleClientSecret();
     editorMicrosoftClientId = files.Current.MicrosoftClientId;
+    EnsureMailWorkspace();
     ReloadMailboxes();
     MarkExistingSyncComplete();
     semanticLine = semantic.StatusLine;
@@ -540,17 +541,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   }
 
   public async ValueTask DisposeAsync() {
+    StopApiStatusPoll();
     StopBackfill();
-    _folderLoad?.Cancel();
-    _folderLoad?.Dispose();
-    _folderLoad = null;
-    _search?.Cancel();
-    _search?.Dispose();
-    _search = null;
-    _readingLoad?.Cancel();
-    _readingLoad?.Dispose();
-    _readingLoad = null;
-    _work?.Cancel();
+    CancelAndDrop(ref _folderLoad);
+    CancelAndDrop(ref _search);
+    CancelAndDrop(ref _readingLoad);
+    CancelAndDrop(ref _work);
+    _workspace?.Dispose();
+    _workspace = null;
     _semantic.Changed -= OnSemanticChanged;
     _semantic.Faulted -= OnSemanticFaulted;
     _semantic.Dispose();
@@ -558,10 +556,27 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     _semanticHold.Dispose();
     foreach (var session in TakeSessions())
       await session.DisposeAsync();
-    _work?.Dispose();
+    _api?.Dispose();
+    _api = null;
     _archive.Dispose();
     _worker.Dispose();
   }
+
+  private static void CancelAndDrop(ref CancellationTokenSource? source) {
+    var cts = Interlocked.Exchange(ref source, null);
+    if (cts is null)
+      return;
+    try {
+      cts.Cancel();
+    }
+    catch (ObjectDisposedException) {
+    }
+
+    cts.Dispose();
+  }
+
+  private PostClientApiClient? ApiClient() =>
+    _api ??= PostClientApiClient.TryCreateFromConnectionFile();
 
   private void OnSemanticFaulted(Exception exception) =>
     Dispatcher.UIThread.Post(() => ErrorDialog.Report(exception));
@@ -596,7 +611,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     UiLocale.Apply(language);
     Copy = UiLocale.Copy;
     OnPropertyChanged(nameof(ShareAccountLocation));
-    BackgroundSyncLabel = BackgroundSyncCaption(Copy);
     OnPropertyChanged(nameof(SelectedLanguage));
     OnPropertyChanged(nameof(IsEnglish));
     OnPropertyChanged(nameof(IsItalian));
@@ -742,7 +756,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     SelectedMailbox = null;
     EditorName = "";
     EditorAddress = "";
-    EditorShareAccount = false;
+    EditorShareAccount = true;
     EditorUsername = "";
     EditorPassword = "";
     EditorGoogleClientId = _files.Current.GoogleClientId;
@@ -768,25 +782,39 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     FeaturesRequested?.Invoke();
 
   [RelayCommand]
-  private void ToggleBackgroundSync() {
-    var registrar = new MailSyncRegistrar();
-    var remove = registrar.IsInstalled();
-    var result = remove ? registrar.Remove() : registrar.Install();
-    if (!result.IsSuccess)
-      Status = string.Join(" ", result.Messages);
-    else if (remove)
-      Status = Copy.BackgroundSyncRemoved;
-    else
-      Status = Copy.BackgroundSyncRegistered;
-    BackgroundSyncLabel = BackgroundSyncCaption(Copy);
+  private void OpenConnection() =>
+    ConnectionRequested?.Invoke();
+
+  public void NotifyApiPaired() {
+    _api?.Dispose();
+    _api = null;
+    OnPropertyChanged(nameof(ApiPortLine));
+    OnPropertyChanged(nameof(ShowApiPortLine));
+    // Startup connect often runs before pairing; remotes need a second pass.
+    _ = ReconnectAfterApiReadyAsync();
   }
 
-  private static string BackgroundSyncCaption(UiCopy text) =>
-    new MailSyncRegistrar().IsInstalled() ? text.BackgroundSyncRemove : text.BackgroundSyncRegister;
+  private async Task ReconnectAfterApiReadyAsync() {
+    try {
+      if (SelectedMailbox is not null && !AccountSettingsOpen)
+        await ConnectAsync().ConfigureAwait(false);
+      else
+        await ConnectIdleMailboxesAsync().ConfigureAwait(false);
+    }
+    catch (Exception ex) {
+      await UiAsync(() => Status = ex.Message).ConfigureAwait(false);
+    }
+  }
+
+  public string? ApiPortLine =>
+    ApiPlacementPresentation.PortStatus(Copy);
+
+  public bool ShowApiPortLine =>
+    !string.IsNullOrWhiteSpace(ApiPortLine);
 
   [RelayCommand]
-  private void OpenSemanticSearch() =>
-    SemanticSearchRequested?.Invoke();
+  private void OpenIndices() =>
+    IndicesRequested?.Invoke();
 
   [RelayCommand]
   private void OpenRules() =>
@@ -799,85 +827,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   [RelayCommand]
   private void ShowLogs() =>
     LogsRequested?.Invoke();
-
-  [RelayCommand(CanExecute = nameof(CanCheckForUpdates))]
-  private async Task CheckForUpdatesAsync() {
-    _updateBusy = true;
-    CheckForUpdatesCommand.NotifyCanExecuteChanged();
-    Status = Copy.UpdateChecking;
-    try {
-      var check = await _updates.CheckAsync();
-      if (!check.IsSuccess) {
-        var msg = string.Join(" ", check.Messages);
-        Status = msg.Contains("404", StringComparison.Ordinal)
-          ? Copy.UpdateNone
-          : string.Format(Copy.UpdateFailed, msg);
-        return;
-      }
-
-      var info = check.Value;
-      if (info is null || !info.IsNewer) {
-        Status = string.Format(Copy.UpdateLatest, AppVersion.Display());
-        return;
-      }
-
-      var latest = info.Release.VersionText;
-      var installed = AppVersion.Format(info.Installed);
-      var hasAsset = info.Asset is not null;
-      var accepted = PromptRequested is null
-        ? null
-        : await PromptRequested(new PromptRequest {
-            Title = Copy.CheckUpdates.Replace("_", "", StringComparison.Ordinal),
-            Message = hasAsset
-              ? string.Format(Copy.UpdateAvailable, latest, installed)
-              : string.Format(Copy.UpdateNoAsset, latest, installed),
-            ConfirmOnly = true,
-            ConfirmLabel = hasAsset ? Copy.UpdateDownload : Copy.UpdateOpenPage
-          });
-      if (accepted is null) {
-        Status = string.Format(Copy.UpdateAvailable, latest, installed);
-        return;
-      }
-
-      if (hasAsset) {
-        Status = Copy.UpdateDownloading;
-        var downloaded = await _updates.DownloadAsync(info.Asset!);
-        if (!downloaded.IsSuccess || string.IsNullOrWhiteSpace(downloaded.Value)) {
-          Status = string.Join(" ", downloaded.Messages);
-          OpenUrl(info.Release.HtmlUrl);
-          return;
-        }
-
-        if (!_updates.TryLaunch(downloaded.Value))
-          OpenUrl(info.Release.HtmlUrl);
-        else
-          Status = "";
-        return;
-      }
-
-      OpenUrl(info.Release.HtmlUrl);
-    }
-    finally {
-      _updateBusy = false;
-      CheckForUpdatesCommand.NotifyCanExecuteChanged();
-    }
-  }
-
-  private bool CanCheckForUpdates() =>
-    !_updateBusy;
-
-  private static void OpenUrl(string? url) {
-    if (string.IsNullOrWhiteSpace(url))
-      return;
-    try {
-      Process.Start(new ProcessStartInfo {
-        FileName = url,
-        UseShellExecute = true
-      });
-    }
-    catch {
-    }
-  }
 
   [RelayCommand]
   private void OpenAccountSettings() {
@@ -909,7 +858,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     UiLocale.Apply(_files.Current.Language);
     Copy = UiLocale.Copy;
     OnPropertyChanged(nameof(ShareAccountLocation));
-    BackgroundSyncLabel = BackgroundSyncCaption(Copy);
     if (string.IsNullOrWhiteSpace(Status) || Status == previous.AddMailboxThenGet)
       Status = Copy.AddMailboxThenGet;
     RelocalizeFolders();
@@ -949,7 +897,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private void SaveMailbox() =>
     WriteMailbox(closeSettings: true);
 
-  private void WriteMailbox(bool closeSettings) {
+  private void WriteMailbox(bool closeSettings, bool pushHub = true) {
     if (ShowPstFields) {
       if (string.IsNullOrWhiteSpace(EditorStorePath) || !File.Exists(EditorStorePath.Trim())) {
         Status = Copy.PstPathRequired;
@@ -964,8 +912,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     var configuration = _files.Current;
     configuration.EnsureDefaults();
     var box = MailboxToSave();
-    box.DisplayName = EditorName.Trim();
     box.Address = EditorAddress.Trim();
+    // Person name only; sidebar Label adds " (on domain)" from Address.
+    box.DisplayName = MailboxAccount.CleanDisplayName(EditorName, box.Address);
     box.Username = EditorUsername.Trim();
     if (ShowPstFields) {
       var path = EditorStorePath.Trim();
@@ -1017,7 +966,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         box.ArchiveStoreId = nextStoreId;
       if (_pendingOauth is not null)
         box.AuthKind = MailAuthKind.Normalize(_pendingOauth.Provider);
-      else if (MailProvider.UsesOAuth(box.Provider) || _auth.HasTokens(box.Id))
+      else if (MailProvider.UsesOAuth(box.Provider))
         box.AuthKind = MailAuthKind.Normalize(
           box.Provider == MailProvider.Outlook ? MailAuthKind.Microsoft : MailAuthKind.Google);
       else
@@ -1035,9 +984,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     _files.Save(configuration);
     if (!string.IsNullOrWhiteSpace(EditorPassword))
       _secrets.Put(FileSecretStore.MailboxKey(box.Id), EditorPassword);
+    string? hubJson = null;
+    string? hubKind = null;
     if (_pendingOauth is not null) {
-      _auth.SaveTokens(box.Id, _pendingOauth);
+      // Hub refresh lives on the Api host only - push enrolment JSON, do not SaveTokens here.
+      hubJson = _pendingHubJson;
+      hubKind = _pendingHubKind ?? box.AuthKind;
       _pendingOauth = null;
+      _pendingHubJson = null;
+      _pendingHubKind = null;
     }
 
     if (!box.IsLocalStore)
@@ -1045,10 +1000,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     ReloadMailboxes();
     SelectedMailbox = Mailboxes.FirstOrDefault(m => m.Id == box.Id);
     Status = "Mailbox saved. Secrets stay in the OS secret file, not settings.json.";
+    if (pushHub && !string.IsNullOrWhiteSpace(hubJson))
+      _ = PushHubEnrolmentAsync(box.Id, hubKind, hubJson);
     if (!closeSettings)
       return;
     AccountSettingsOpen = false;
     AccountSaved?.Invoke();
+    _ = ConnectAsync();
   }
 
   public string ShareAccountLocation =>
@@ -1057,19 +1015,17 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private bool ApplySharedLocation(Configuration configuration, MailboxAccount box) {
     if (box.IsLocalStore)
       return true;
+    EditorShareAccount = true;
     var central = SharedMailPaths.AccountDirectory(box.Id);
-    var privateRoot = Path.Combine(AppPaths.AccountsDirectory(), box.Id);
     var current = File.Exists(SharedMailPaths.AccountFile(box.Id))
       ? central
       : MailArchiveLayout.MailRoot(box, configuration.Mailboxes);
-    var desired = EditorShareAccount ? central : privateRoot;
-    var placeRoot = EditorShareAccount ? current : privateRoot;
-    var moving = !current.Equals(desired, StringComparison.OrdinalIgnoreCase);
+    var moving = !current.Equals(central, StringComparison.OrdinalIgnoreCase);
     if (!moving)
-      return PlaceShared(configuration, box, placeRoot, reopen: _archive.TryGet(box.Id) is null);
+      return PlaceShared(configuration, box, current, reopen: _archive.TryGet(box.Id) is null);
     return HoldArchive(() => {
       _archive.Close(box.Id);
-      return PlaceShared(configuration, box, placeRoot, reopen: true);
+      return PlaceShared(configuration, box, current, reopen: true);
     });
   }
 
@@ -1078,7 +1034,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     MailboxAccount box,
     string privateRoot,
     bool reopen) {
-    var placed = SharedMailboxStore.Place(box, EditorShareAccount, privateRoot);
+    var placed = SharedMailboxStore.Place(box, shared: true, privateRoot);
     if (!placed.IsSuccess) {
       Status = string.Join(" ", placed.Messages);
       if (reopen)
@@ -1086,7 +1042,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       return false;
     }
 
-    box.Shared = EditorShareAccount;
+    box.Shared = true;
     box.ArchiveStoreId = "";
     if (reopen)
       _archive.Open(box.Id, MailArchiveLayout.DatabasePath(box, configuration.Mailboxes));
@@ -1114,14 +1070,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       if (box.IsLocalStore)
         continue;
       var central = SharedMailPaths.AccountDirectory(box.Id);
-      var privateRoot = Path.Combine(AppPaths.AccountsDirectory(), box.Id);
       var current = File.Exists(SharedMailPaths.AccountFile(box.Id))
         ? central
         : MailArchiveLayout.MailRoot(box, configuration.Mailboxes);
-      var placeRoot = box.Shared ? current : privateRoot;
-      if (!SharedMailboxStore.Place(box, box.Shared, placeRoot).IsSuccess)
+      if (!SharedMailboxStore.Place(box, shared: true, current).IsSuccess)
         continue;
-      SyncMailboxSecrets(box.Id, box.Shared);
+      box.Shared = true;
+      SyncMailboxSecrets(box.Id, shared: true);
     }
   }
 
@@ -1166,6 +1121,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
 
   private async Task RemoveMailboxCoreAsync(string id) {
     var configuration = _files.Current;
+    var box = configuration.Mailboxes.FirstOrDefault(m =>
+      m.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+    var local = box?.IsLocalStore == true;
     configuration.Mailboxes.RemoveAll(m => m.Id == id);
     if (configuration.SelectedMailboxId == id)
       configuration.SelectedMailboxId = configuration.Mailboxes.FirstOrDefault()?.Id;
@@ -1177,8 +1135,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     }
 
     _files.Save(configuration);
-    _secrets.Delete(FileSecretStore.MailboxKey(id));
-    _auth.DeleteTokens(id);
+    if (local) {
+      // Local archives: secrets live in this profile.
+      _secrets.Delete(FileSecretStore.MailboxKey(id));
+      _auth.DeleteTokens(id);
+    }
+    else if (_secrets is LayeredSecretStore layered) {
+      // Server Hub refresh lives in ProgramData; do not wipe machine oauth from the UI.
+      layered.DiscardUserOauth(id);
+    }
+
     _archive.Close(id);
     await DisconnectMailboxAsync(id);
     ReloadMailboxes();
@@ -1193,6 +1159,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       await RefreshAsync();
     else
       await ConnectAsync();
+    var api = ApiClient();
+    if (api is not null)
+      _ = await api.WakeSyncAsync();
     await RunRetentionAsync();
   }
 
@@ -1203,8 +1172,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     var box = SelectedMailbox;
     if (SessionFor(box) is not { IsConnected: true }) {
       var password = PasswordFor(box);
-      var oauth = MailAuthKind.IsOAuth(box.AuthKind) || _auth.HasTokens(box.Id);
-      if (!box.IsLocalStore && string.IsNullOrWhiteSpace(password) && !oauth) {
+      var oauth = MailAuthKind.IsOAuth(box.AuthKind);
+      // Folder stores need no password. PST may; remote IMAP/SMTP use Api secrets / OAuth.
+      if (box.IsPstStore && string.IsNullOrWhiteSpace(password) && !oauth) {
         Status = "Enter the password once in Account Settings, then Get Messages.";
         if (!AccountSettingsOpen && !SuppressAccountPrompt) {
           FillEditor(box);
@@ -1217,16 +1187,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         var ok = await ConnectMailboxCoreAsync(box, password, token);
         if (!ok)
           return;
-        if (!string.IsNullOrWhiteSpace(EditorPassword) && SelectedMailbox?.Id == box.Id)
+        if (box.IsPstStore
+            && !string.IsNullOrWhiteSpace(EditorPassword)
+            && SelectedMailbox?.Id == box.Id)
           _secrets.Put(FileSecretStore.MailboxKey(box.Id), EditorPassword);
-        if (_auth.HasTokens(box.Id) && !MailAuthKind.IsOAuth(box.AuthKind))
-          box.AuthKind = MailProvider.Normalize(box.Provider) == MailProvider.Outlook
-            ? MailAuthKind.Microsoft
-            : MailAuthKind.Google;
         var configuration = _files.Current;
         configuration.SelectedMailboxId = box.Id;
         _files.Save(configuration);
-        Status = "Connected to " + box.Label + ".";
+        Status = box.IsLocalStore
+          ? "Connected to " + box.Label + "."
+          : "Opened " + box.Label + " via Postclient Api.";
       });
     }
     else {
@@ -1241,17 +1211,27 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private async Task RefreshAsync() {
     if (SelectedFolder is null)
       return;
-    await RunAsync(
-      Copy.GettingMessages,
-      token => LoadMessagesAsync(SelectedFolder.FullName, token, resumeBodies: true, yieldAfterFirst: true));
+    if (IsAllEmailsFolder(SelectedFolder)) {
+      KickAllEmailsLoad();
+      return;
+    }
+
+    var api = ApiClient();
+    if (api is not null && SelectedMailbox is { IsLocalStore: false })
+      _ = await api.WakeSyncAsync().ConfigureAwait(true);
+    await UiAsync(() => {
+      Status = Copy.GettingMessages;
+      OpenFolderViaWorkspace(SelectedMailbox, SelectedFolder.FullName);
+    }).ConfigureAwait(true);
   }
 
   [RelayCommand]
   private void OpenArchiveFolder() {
-    AppPaths.EnsureDirectories();
     try {
+      var path = ArchiveFolderForUi();
+      Directory.CreateDirectory(path);
       Process.Start(new ProcessStartInfo {
-        FileName = AppPaths.DataDirectory(),
+        FileName = path,
         UseShellExecute = true
       });
     }
@@ -1260,31 +1240,74 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     }
   }
 
-  [RelayCommand]
+  [RelayCommand(CanExecute = nameof(CanExportLocalArchive))]
   private void ExportArchive() =>
     ExportArchiveRequested?.Invoke();
 
   public void ExportArchiveTo(string destDir) {
     try {
       _archive.Checkpoint();
-      ArchiveFiles.ExportTo(destDir);
-      Status = "Exported archive to " + destDir + ". " + ArchiveFiles.Hint();
+      var box = SelectedFolderNode?.Mailbox ?? SelectedMailbox;
+      if (box is { IsLocalStore: true }) {
+        var root = MailArchiveLayout.MailRoot(box, _files.Current.Mailboxes);
+        if (!Directory.Exists(root)) {
+          Status = "Local store folder is missing.";
+          return;
+        }
+
+        CopyTree(root, destDir);
+        Status = "Exported local store to " + destDir + ".";
+        return;
+      }
+
+      Status = Copy.LocalArchiveOnly;
     }
     catch (Exception ex) {
       Status = ex.Message;
     }
   }
 
+  private string ArchiveFolderForUi() {
+    var box = SelectedFolderNode?.Mailbox ?? SelectedMailbox;
+    if (box is { IsLocalStore: true }) {
+      var root = MailArchiveLayout.MailRoot(box, _files.Current.Mailboxes);
+      if (!string.IsNullOrWhiteSpace(root))
+        return root;
+    }
+
+    if (box is { IsLocalStore: false })
+      return SharedMailPaths.AccountDirectory(box.Id);
+    AppPaths.EnsureDirectories();
+    return AppPaths.DataDirectory();
+  }
+
+  private static void CopyTree(string source, string dest) {
+    Directory.CreateDirectory(dest);
+    foreach (var file in Directory.EnumerateFiles(source))
+      File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), overwrite: true);
+    foreach (var child in Directory.EnumerateDirectories(source))
+      CopyTree(child, Path.Combine(dest, Path.GetFileName(child)));
+  }
+
   private bool CanMigrate() =>
     !IsBusy;
 
   [RelayCommand(CanExecute = nameof(CanMigrate))]
-  private async Task CreateBundleAsync() {
+  private Task CreateClientBundleAsync() =>
+    CreateBundleAsync(MigrationKind.Client);
+
+  [RelayCommand(CanExecute = nameof(CanMigrate))]
+  private Task CreateServerBundleAsync() =>
+    CreateBundleAsync(MigrationKind.Server);
+
+  private async Task CreateBundleAsync(MigrationKind kind) {
     if (PromptRequested is null || PickBundleRequested is null)
       return;
     var pass = await PromptRequested(new PromptRequest {
       Title = Copy.EasyMigration,
-      Message = Copy.EasyMigrationPassphrase,
+      Message = kind == MigrationKind.Server
+        ? Copy.EasyMigrationPassphraseServer
+        : Copy.EasyMigrationPassphraseClient,
       Password = true,
       RepeatPassword = true,
       RepeatMessage = Copy.EasyMigrationConfirmPassphrase,
@@ -1297,7 +1320,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     var path = await PickBundleRequested(true);
     if (string.IsNullOrWhiteSpace(path))
       return;
-    await RunMigrationAsync(() => EasyMigration.Create(MigrationLayout.Local(), path, pass), restored: false, path);
+    var layout = EasyMigration.LayoutFor(kind);
+    await RunMigrationAsync(
+      () => EasyMigration.Create(layout, path, pass),
+      restored: false,
+      path,
+      kind);
   }
 
   [RelayCommand(CanExecute = nameof(CanMigrate))]
@@ -1319,10 +1347,22 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       return;
     }
 
-    if (EasyMigration.HasExistingData(MigrationLayout.Local())) {
+    var peeked = await Task.Run(() => EasyMigration.PeekKind(path, pass));
+    if (!peeked.IsSuccess) {
+      Status = MigrationFailure(peeked);
+      return;
+    }
+
+    var kind = peeked.Value;
+    var layout = EasyMigration.LayoutFor(kind);
+    if (EasyMigration.HasExistingData(layout)) {
       var accepted = await PromptRequested(new PromptRequest {
         Title = Copy.EasyMigration,
-        Message = Copy.EasyMigrationReplace,
+        Message = kind switch {
+          MigrationKind.Client => Copy.EasyMigrationReplaceClient,
+          MigrationKind.Server => Copy.EasyMigrationReplaceServer,
+          _ => Copy.EasyMigrationReplace
+        },
         ConfirmOnly = true,
         ConfirmLabel = Copy.Ok
       });
@@ -1331,10 +1371,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     }
 
     await DropSessionsAsync();
-    await RunMigrationAsync(() => EasyMigration.Restore(path, pass, MigrationLayout.Local()), restored: true, path);
+    await RunMigrationAsync(
+      () => EasyMigration.Restore(path, pass, layout),
+      restored: true,
+      path,
+      kind);
   }
 
-  private async Task RunMigrationAsync(Func<Result> work, bool restored, string path) {
+  private async Task RunMigrationAsync(Func<Result> work, bool restored, string path, MigrationKind kind) {
     IsBusy = true;
     Result result;
     try {
@@ -1360,7 +1404,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     }
 
     Status = restored
-      ? Copy.EasyMigrationRestored
+      ? kind switch {
+        MigrationKind.Client => Copy.EasyMigrationRestoredClient,
+        MigrationKind.Server => Copy.EasyMigrationRestoredServer,
+        _ => Copy.EasyMigrationRestored
+      }
       : string.Format(Copy.EasyMigrationCreated, path);
   }
 
@@ -1448,7 +1496,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private bool HasReadingAttachments() =>
     HasReadingFiles;
 
-  [RelayCommand]
+  [RelayCommand(CanExecute = nameof(CanImportIntoLocalStore))]
   private void ImportEml() =>
     ImportEmlRequested?.Invoke();
 
@@ -1464,7 +1512,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private void CreatePst() =>
     CreatePstRequested?.Invoke();
 
-  [RelayCommand]
+  [RelayCommand(CanExecute = nameof(CanMoveSelectedStore))]
   private async Task MoveStoreAsync() {
     if (MoveStorePathRequested is null)
       return;
@@ -1473,71 +1521,61 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       await MoveStorePathAsync(path);
   }
 
+  [RelayCommand(CanExecute = nameof(CanImportIntoLocalStore))]
+  private void ImportThunderbird() =>
+    ImportThunderbirdRequested?.Invoke();
+
   [RelayCommand]
   private void OpenRetention() =>
     RetentionRequested?.Invoke();
 
-  public async Task RunRetentionAsync() {
-    var configuration = _files.Current;
-    configuration.EnsureDefaults();
-    foreach (var job in MailRetention.Jobs(configuration.Retention)) {
-      var box = Mailboxes.FirstOrDefault(m => m.Id.Equals(job.MailboxId, StringComparison.OrdinalIgnoreCase));
-      if (box is null || box.IsLocalStore)
-        continue;
-      var known = FoldersFor(box).Select(f => f.FullName).ToList();
-      if (known.Count == 0)
-        known = _archive.ListFolders(box.Id).ToList();
-      var folder = MailRetention.BindFolder(job.Folder, known);
-      if (string.IsNullOrWhiteSpace(folder))
-        continue;
-      var cutoff = DateTimeOffset.UtcNow.AddDays(-job.Days);
-      var ids = _archive.UidsOlderThan(
-        box.Id,
-        folder,
-        cutoff,
-        useReceivedDate: MailRetention.IsTrash(folder));
-      if (ids.Count == 0)
-        continue;
-      var session = SessionFor(box);
-      if (session is not { IsConnected: true })
-        continue;
-      if (MailRetention.IsTrash(folder)) {
-        var purged = await session.SetMessageFlagsAsync(folder, ids, new MailFlagUpdate { Deleted = true });
-        if (purged.IsSuccess)
-          DropArchived(box.Id, folder, ids);
-        continue;
-      }
-
-      if (session is not { SupportsFolders: true })
-        continue;
-      var trash = MailRetention.ResolveTrash(
-        FoldersFor(box).Select(f => (f.Name, f.FullName)).ToList());
-      if (folder.Equals(trash, StringComparison.OrdinalIgnoreCase)) {
-        var purged = await session.SetMessageFlagsAsync(folder, ids, new MailFlagUpdate { Deleted = true });
-        if (purged.IsSuccess)
-          DropArchived(box.Id, folder, ids);
-        continue;
-      }
-
-      var moved = await session.MoveMessagesAsync(folder, ids, trash, CancellationToken.None);
-      if (moved.IsSuccess)
-        DropArchived(box.Id, folder, ids);
-    }
-
-    var result = await Task.Run(() => _worker.Call(new WorkerRequest { Op = "retention" }))
-      .ConfigureAwait(false);
-    await Dispatcher.UIThread.InvokeAsync(() => {
-      Status = result.Ok
-        ? "Retention processed " + (result.Value ?? "0") + " messages."
-        : result.Error ?? "Retention failed.";
-    });
-    if (SelectedFolder is not null)
-      await LoadMessagesAsync(SelectedFolder.FullName, CancellationToken.None);
+  public async Task<string> RunServerIndexPassAsync() {
+    var api = ApiClient();
+    if (api is null || !Mailboxes.Any(box => !box.IsLocalStore))
+      return "No server mailboxes for Api indexing.";
+    var pass = await api.RunPassAsync().ConfigureAwait(false);
+    var line = PassStatusLine(
+      pass,
+      "Server sync, rules, and indexing ran on Postclient Api.");
+    await Dispatcher.UIThread.InvokeAsync(() => Status = line);
+    return line;
   }
 
-  [RelayCommand]
-  private void ImportThunderbird() =>
-    ImportThunderbirdRequested?.Invoke();
+  public Task RunRetentionAsync() =>
+    RunRetentionAsync(MailPolicyScope.Server);
+
+  public async Task RunRetentionAsync(MailPolicyScope scope) {
+    if (scope == MailPolicyScope.Server) {
+      var api = ApiClient();
+      if (api is not null && Mailboxes.Any(box => !box.IsLocalStore)) {
+        var pass = await api.RunPassAsync().ConfigureAwait(false);
+        await Dispatcher.UIThread.InvokeAsync(() => {
+          Status = PassStatusLine(pass, "Retention and sync ran on Postclient Api.");
+        });
+      }
+      else {
+        await Dispatcher.UIThread.InvokeAsync(() => {
+          Status = "No server mailboxes for Api retention.";
+        });
+      }
+    }
+    else if (Mailboxes.Any(box => box.IsLocalStore)) {
+      var result = await Task.Run(() => _worker.Call(new WorkerRequest { Op = "retention" }))
+        .ConfigureAwait(false);
+      await Dispatcher.UIThread.InvokeAsync(() => {
+        Status = result.Ok
+          ? "Retention processed " + (result.Value ?? "0") + " local messages."
+          : result.Error ?? "Local retention failed.";
+      });
+    }
+    else {
+      await Dispatcher.UIThread.InvokeAsync(() => {
+        Status = "No local archives for client retention.";
+      });
+    }
+
+    await UiAsync(RefreshOpenList).ConfigureAwait(true);
+  }
 
   [RelayCommand]
   private void ApplyPracticeLabel() {
@@ -1596,15 +1634,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   }
 
   public async Task ImportEmlPathsAsync(IReadOnlyList<string> paths) {
-    if (SelectedMailbox is null) {
-      Status = "Select a mailbox first.";
+    if (!CanImportIntoLocalStore()) {
+      Status = Copy.LocalArchiveOnly;
       return;
     }
 
     var folder = SelectedFolder?.FullName ?? "Imported";
     var import = new LocalMailImport(_archive);
     var count = await import.ImportEmlFilesAsync(
-      SelectedMailbox.Id,
+      SelectedMailbox!.Id,
       folder,
       paths,
       ActiveSession,
@@ -1613,8 +1651,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       ActiveRules(),
       FoldersForRules(SelectedMailbox.Id));
     Status = "Imported " + count + " .eml into " + folder + ".";
-    if (SelectedFolder is not null)
-      await LoadMessagesAsync(SelectedFolder.FullName, CancellationToken.None);
+    RefreshOpenList();
   }
 
   public async Task ImportPstPathAsync(string path, string? storeDirectory = null) {
@@ -1670,9 +1707,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       Status = result.Ok
         ? "Imported " + result.Value + " messages from PST into " + box.Label + "."
         : result.Error ?? "PST import failed.";
+      RefreshOpenList();
     });
-    if (SelectedFolder is not null)
-      await LoadMessagesAsync(SelectedFolder.FullName, CancellationToken.None);
   }
 
   public async Task AttachStorePathAsync(string path) {
@@ -1778,14 +1814,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   }
 
   public async Task ImportThunderbirdAsync() {
-    if (SelectedMailbox is null) {
-      Status = "Select a mailbox first.";
+    if (!CanImportIntoLocalStore()) {
+      Status = Copy.LocalArchiveOnly;
       return;
     }
 
     var import = new LocalMailImport(_archive);
     var count = await import.ImportThunderbirdAsync(
-      SelectedMailbox.Id,
+      SelectedMailbox!.Id,
       ActiveSession,
       UnwrapEnvelope,
       CancellationToken.None,
@@ -1794,8 +1830,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     Status = count == 0
       ? "No Thunderbird mbox files found."
       : "Imported " + count + " messages from Thunderbird.";
-    if (SelectedFolder is not null)
-      await LoadMessagesAsync(SelectedFolder.FullName, CancellationToken.None);
+    RefreshOpenList();
   }
 
   [RelayCommand(CanExecute = nameof(CanStartCompose))]
@@ -1914,7 +1949,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   public IReadOnlyList<uint> DragMessageIds(MessageRowViewModel source) {
     if (!IsMessageSelected(source))
       return [source.Header.Id];
-    var rows = TargetRows();
+    // One packed folder/mailbox only - keep the drag group coherent for CanDrop/Move.
+    var rows = TargetRows()
+      .Where(row =>
+        row.MailboxId.Equals(source.MailboxId, StringComparison.OrdinalIgnoreCase)
+        && row.Header.Folder.Equals(source.Header.Folder, StringComparison.OrdinalIgnoreCase))
+      .ToList();
     if (rows.Count == 0)
       return [source.Header.Id];
     return rows.Select(row => row.Header.Id).ToList();
@@ -1986,8 +2026,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     }
   }
 
-  public IReadOnlyList<SpamListItem> SpamExamples() =>
-    _archive.ListSpam(EmbeddingModelSpec.Id)
+  public IReadOnlyList<SpamListItem> SpamExamples(MailPolicyScope scope) {
+    var client = scope == MailPolicyScope.Client;
+    return _archive.ListSpam(EmbeddingModelSpec.Id)
+      .Where(row => SpamMatchesScope(row.MailboxId, client))
       .Select(row => new SpamListItem {
         MailboxId = row.MailboxId,
         Fingerprint = row.Example.Fingerprint,
@@ -1998,6 +2040,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         Gone = row.Example.Gone
       })
       .ToList();
+  }
+
+  private bool SpamMatchesScope(string mailboxId, bool clientScope) {
+    if (string.IsNullOrWhiteSpace(mailboxId))
+      return true;
+    var box = MailboxById(mailboxId);
+    if (box is null)
+      return true;
+    return clientScope ? box.IsLocalStore : !box.IsLocalStore;
+  }
 
   public void DeleteSpamExample(SpamListItem item) {
     if (item is null || string.IsNullOrWhiteSpace(item.Fingerprint))
@@ -2052,16 +2104,45 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       MailFolderRole.IsCustom(row?.Name ?? MailFolderPath.Leaf(sourceFolder), sourceFolder));
   }
 
-  public Task DropMessagesAsync(
+  public async Task DropMessagesAsync(
     FolderNodeViewModel dest,
     string sourceMailboxId,
     string fromFolder,
     IReadOnlyList<uint> ids) {
-    if (dest.Mailbox is null)
-      return Task.CompletedTask;
-    return MoveIdsAsync(
+    if (dest.Mailbox is null || ids.Count == 0)
+      return;
+    var destFolder = dest.Folder?.FullName ?? "";
+    var idSet = ids as HashSet<uint> ?? ids.ToHashSet();
+    var selected = TargetRows()
+      .Where(row =>
+        idSet.Contains(row.Header.Id)
+        && (string.IsNullOrWhiteSpace(sourceMailboxId)
+            || row.MailboxId.Equals(sourceMailboxId, StringComparison.OrdinalIgnoreCase)))
+      .ToList();
+    if (selected.Count > 0) {
+      await MoveRowsAsync(selected, destFolder, dest.Mailbox.Id);
+      return;
+    }
+
+    var matched = VisibleMessages
+      .Concat(Messages)
+      .Where(row =>
+        idSet.Contains(row.Header.Id)
+        && (string.IsNullOrWhiteSpace(sourceMailboxId)
+            || row.MailboxId.Equals(sourceMailboxId, StringComparison.OrdinalIgnoreCase))
+        && (string.IsNullOrWhiteSpace(fromFolder)
+            || row.Header.Folder.Equals(fromFolder, StringComparison.OrdinalIgnoreCase)))
+      .GroupBy(row => row.Key)
+      .Select(group => group.First())
+      .ToList();
+    if (matched.Count > 0) {
+      await MoveRowsAsync(matched, destFolder, dest.Mailbox.Id);
+      return;
+    }
+
+    await MoveIdsAsync(
       ids,
-      dest.Folder?.FullName ?? "",
+      destFolder,
       fromFolder,
       destMailboxId: dest.Mailbox.Id,
       sourceMailboxId: sourceMailboxId);
@@ -2111,14 +2192,14 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       return;
     var destParent = dest.IsAccount || dest.Folder is null ? null : dest.Folder.FullName;
     var openFolder = SelectedMailbox?.Id == sourceBox.Id ? SelectedFolder?.FullName : null;
-    await RunAsync(Copy.Moving, async token => {
+    await RunMailMutationAsync(Copy.Moving, async token => {
       var sourceSession = await EnsureMailboxReadyAsync(sourceBox, token);
       var destSession = destBox.Id.Equals(sourceBox.Id, StringComparison.OrdinalIgnoreCase)
         ? sourceSession
         : await EnsureMailboxReadyAsync(destBox, token);
       if (sourceSession is not { IsConnected: true, SupportsFolders: true }
           || destSession is not { IsConnected: true, SupportsFolders: true }) {
-        Status = Copy.CannotMoveSystemFolder;
+        await UiAsync(() => Status = Copy.CannotMoveSystemFolder).ConfigureAwait(false);
         return;
       }
 
@@ -2128,7 +2209,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       if (destBox.Id.Equals(sourceBox.Id, StringComparison.OrdinalIgnoreCase)) {
         var renamed = await sourceSession.RenameFolderAsync(sourceFolder, destParent, leaf, token);
         if (!renamed.IsSuccess) {
-          Status = string.Join(" ", renamed.Messages);
+          await UiAsync(() => Status = string.Join(" ", renamed.Messages)).ConfigureAwait(false);
           return;
         }
 
@@ -2136,13 +2217,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         var destPath = FindMovedFolder(sourceBox, destParent, leaf) ?? MailFolderPath.Combine(destParent, leaf);
         RememberMovedFolder(sourceBox.Id, sourceFolder, destPath, null);
         await SelectAfterFolderMoveAsync(sourceBox, sourceFolder, destPath, openFolder, token);
-        Status = Copy.FolderMoved;
+        await UiAsync(() => Status = Copy.FolderMoved).ConfigureAwait(false);
         return;
       }
 
       var created = await destSession.CreateFolderAsync(leaf, destParent, token);
       if (!created.IsSuccess) {
-        Status = string.Join(" ", created.Messages);
+        await UiAsync(() => Status = string.Join(" ", created.Messages)).ConfigureAwait(false);
         return;
       }
 
@@ -2174,7 +2255,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
 
       if (failed > 0) {
         await LoadFoldersAsync(destBox, destSession, token);
-        Status = string.Format(Copy.MovedMessages, copied);
+        await UiAsync(() => Status = string.Format(Copy.MovedMessages, copied)).ConfigureAwait(false);
         return;
       }
 
@@ -2188,7 +2269,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       await LoadFoldersAsync(sourceBox, sourceSession, token);
       await LoadFoldersAsync(destBox, destSession, token);
       await SelectAfterFolderMoveAsync(sourceBox, sourceFolder, destRoot, openFolder, token, destBox);
-      Status = Copy.FolderMoved;
+      await UiAsync(() => Status = Copy.FolderMoved).ConfigureAwait(false);
     });
   }
 
@@ -2259,26 +2340,89 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
 
   [RelayCommand(CanExecute = nameof(CanCreateFolder))]
   private async Task CreateFolderAsync() {
-    var session = ActiveSession;
-    var box = SelectedMailbox;
-    if (session is not { IsConnected: true, SupportsFolders: true } || box is null)
+    var node = CreateFolderTargetNode();
+    var box = node?.Mailbox ?? SelectedMailbox;
+    if (box is null) {
+      Status = Copy.LocalArchiveOnly;
       return;
+    }
+
+    if (!MailboxFolderHostReady(box)) {
+      Status = "Postclient Api is not reachable. Start the Api host for IMAP/SMTP mailboxes.";
+      return;
+    }
+
+    if (box.NeedsReauth) {
+      Status = Copy.MailboxNeedsReauth;
+      return;
+    }
+
+    if (!ShowNewFolderFor(node, box)) {
+      Status = Copy.CannotCreateFolderHere;
+      return;
+    }
+
     var name = await PromptAsync(Copy.NewFolder, Copy.FolderName, confirmOnly: false, Copy.FolderName);
     if (string.IsNullOrWhiteSpace(name))
       return;
-    var parent = SelectedFolder is { } folder && MailFolderRole.CanHoldFolders(folder.Name, folder.FullName)
-      ? folder.FullName
-      : null;
-    await RunAsync(Copy.CreatingFolder, async token => {
-      var result = await session.CreateFolderAsync(name.Trim(), parent, token);
+    var selected = node?.IsAccount == true ? null : node?.Folder ?? SelectedFolder;
+    var nested = NestedFoldersAllowed(box);
+    // Account root (and one-level hosts): create under mailbox root. Nested hosts: under nestable folders.
+    var parent = MailFolderNesting.CreateParent(
+      node?.IsAccount == true,
+      nested,
+      selected?.Name,
+      selected?.FullName,
+      selected?.CanCreateChildren ?? true);
+    var leaf = name.Trim();
+    await RunMailMutationAsync(Copy.CreatingFolder, async token => {
+      var session = await EnsureMailboxReadyAsync(box, token);
+      if (session is not { IsConnected: true, SupportsFolders: true }) {
+        await UiAsync(() => Status = box.IsLocalStore
+          ? ""
+          : "Postclient Api is not reachable. Start the Api host for IMAP/SMTP mailboxes.")
+          .ConfigureAwait(false);
+        return;
+      }
+
+      var result = await session.CreateFolderAsync(leaf, parent, token);
       if (!result.IsSuccess) {
-        Status = string.Join(" ", result.Messages);
+        await UiAsync(() => {
+          Status = string.Join(" ", result.Messages);
+          NoteMailboxAuthFailure(box, result.Messages);
+        }).ConfigureAwait(false);
         return;
       }
 
       await LoadFoldersAsync(box, session, token);
-      Status = Copy.FolderCreated;
+      await UiAsync(() => {
+        EnsureFolderRow(box, parent, leaf);
+        Status = Copy.FolderCreated;
+      }).ConfigureAwait(false);
     });
+  }
+
+  private void EnsureFolderRow(MailboxAccount box, string? parent, string leaf) {
+    var hinted = FoldersFor(box).FirstOrDefault()?.Delimiter ?? '\0';
+    var full = MailFolderPath.Combine(parent, leaf, hinted);
+    if (string.IsNullOrWhiteSpace(full))
+      return;
+    if (!_foldersByMailbox.TryGetValue(box.Id, out var rows)) {
+      rows = [];
+      _foldersByMailbox[box.Id] = rows;
+    }
+
+    if (rows.Any(folder => folder.FullName.Equals(full, StringComparison.OrdinalIgnoreCase)))
+      return;
+    rows.Add(new FolderRowViewModel {
+      FullName = full,
+      Name = MailFolderRole.DisplayName(leaf, full),
+      Delimiter = MailFolderPath.Separator(full, hinted),
+      CanCreateChildren = NestedFoldersAllowed(box)
+    });
+    RebuildFolderTree();
+    if (SelectedMailbox?.Id == box.Id)
+      SyncFoldersCollection(box);
   }
 
   [RelayCommand(CanExecute = nameof(CanEmptyFolder))]
@@ -2294,37 +2438,43 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     var confirm = string.Format(purge ? Copy.EmptyTrashConfirm : Copy.EmptyFolderConfirm, folder.Name);
     if (!await ConfirmAsync(purge ? Copy.DeleteAllItems : Copy.EmptyFolder, confirm))
       return;
-    await RunAsync(Copy.EmptyingFolder, async token => {
+    await RunMailMutationAsync(Copy.EmptyingFolder, async token => {
       NoteUiMailChange();
       var session = await EnsureMailboxReadyAsync(box, token);
       if (session is not { IsConnected: true, SupportsFolders: true }) {
-        Status = ArchiveFiles.Hint();
+        await UiAsync(() => Status = box.IsLocalStore
+          ? ""
+          : "Postclient Api is not reachable. Start the Api host for IMAP/SMTP mailboxes.")
+          .ConfigureAwait(false);
         return;
       }
 
       var trash = purge ? null : await EnsureTrashFolderAsync(box, token);
       var result = await session.EmptyFolderAsync(folder.FullName, trash, token);
       if (!result.IsSuccess) {
-        Status = string.Join(" ", result.Messages);
+        await UiAsync(() => Status = string.Join(" ", result.Messages)).ConfigureAwait(false);
         return;
       }
 
       ForgetLocalFolder(box.Id, folder.FullName);
-      folder.Total = 0;
-      folder.Unread = 0;
-      if (SelectedMailbox?.Id.Equals(box.Id, StringComparison.OrdinalIgnoreCase) == true
-          && SelectedFolder?.FullName.Equals(folder.FullName, StringComparison.OrdinalIgnoreCase) == true) {
-        Messages.Clear();
-        VisibleMessages.Clear();
-        SelectedMessages.Clear();
-        _selectedKeys.Clear();
-        SelectedMessage = null;
-        ClearReading();
-        RefreshFolderStats();
-      }
+      await UiAsync(() => {
+        folder.Total = 0;
+        folder.Unread = 0;
+        if (SelectedMailbox?.Id.Equals(box.Id, StringComparison.OrdinalIgnoreCase) == true
+            && SelectedFolder?.FullName.Equals(folder.FullName, StringComparison.OrdinalIgnoreCase) == true) {
+          Messages.Clear();
+          VisibleMessages.Clear();
+          SelectedMessages.Clear();
+          _selectedKeys.Clear();
+          SelectedMessage = null;
+          ClearReading();
+          RefreshFolderStats();
+          ReloadOpenFolderViaWorkspace();
+        }
 
-      NotifyFolderCounts();
-      Status = Copy.FolderEmptied;
+        NotifyFolderCounts();
+        Status = Copy.FolderEmptied;
+      }).ConfigureAwait(false);
     });
   }
 
@@ -2356,13 +2506,13 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       && targets.Any(target =>
         target.Box.Id.Equals(openBox.Id, StringComparison.OrdinalIgnoreCase)
         && MailFolderPath.IsSelfOrUnder(current.FullName, target.Folder.FullName));
-    await RunAsync(Copy.DeletingFolder, async token => {
+    await RunMailMutationAsync(Copy.DeletingFolder, async token => {
       var deleted = 0;
       foreach (var group in targets.GroupBy(target => target.Box.Id, StringComparer.OrdinalIgnoreCase)) {
         var box = group.First().Box;
         var session = await EnsureMailboxReadyAsync(box, token);
         if (session is not { IsConnected: true, SupportsFolders: true }) {
-          Status = Copy.CannotDeleteSystemFolder;
+          await UiAsync(() => Status = Copy.CannotDeleteSystemFolder).ConfigureAwait(false);
           return;
         }
 
@@ -2371,7 +2521,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
             .OrderByDescending(item => item.FullName.Length)) {
             var result = await session.DeleteFolderAsync(folder.FullName, token);
             if (!result.IsSuccess) {
-              Status = string.Join(" ", result.Messages);
+              await UiAsync(() => Status = string.Join(" ", result.Messages)).ConfigureAwait(false);
               return;
             }
 
@@ -2384,14 +2534,18 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         await LoadFoldersAsync(box, session, token);
       }
 
-      if (open) {
-        Messages.Clear();
-        VisibleMessages.Clear();
-        SelectedMessage = null;
-        ClearReading();
-      }
+      var status = deleted <= 1 ? Copy.FolderDeleted : string.Format(Copy.FoldersDeleted, deleted);
+      await UiAsync(() => {
+        if (open) {
+          ClearOpenFolderSession();
+          Messages.Clear();
+          VisibleMessages.Clear();
+          SelectedMessage = null;
+          ClearReading();
+        }
 
-      Status = deleted <= 1 ? Copy.FolderDeleted : string.Format(Copy.FoldersDeleted, deleted);
+        Status = status;
+      }).ConfigureAwait(false);
     });
   }
 
@@ -2553,7 +2707,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     if (SessionFor(box) is { IsConnected: true } live)
       return live;
     var password = PasswordFor(box);
-    var oauth = MailAuthKind.IsOAuth(box.AuthKind) || _auth.HasTokens(box.Id);
+    var oauth = MailAuthKind.IsOAuth(box.AuthKind);
     if (string.IsNullOrWhiteSpace(password) && !oauth)
       return null;
     var ok = await ConnectMailboxCoreAsync(box, password, token);
@@ -2574,10 +2728,34 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         Status = ReceiptStatus.Submitted
       });
       Status = string.Format(Copy.SentFromCertified, box.Label);
-      return;
     }
+    else
+      Status = string.Format(Copy.SentFrom, box.Label);
 
-    Status = string.Format(Copy.SentFrom, box.Label);
+    // Host files Sent into the archive during /api/mailboxes/{id}/send; refresh UI + wake sync.
+    _ = RefreshAfterSendAsync(box);
+  }
+
+  private async Task RefreshAfterSendAsync(MailboxAccount box) {
+    try {
+      var api = ApiClient();
+      if (api is not null)
+        _ = await api.WakeSyncAsync().ConfigureAwait(true);
+      // Host SendAsync files Sent before returning; give the archive a moment then refresh.
+      await Task.Delay(400).ConfigureAwait(true);
+      var sentFolder = FoldersFor(box)
+        .FirstOrDefault(folder => MailFolderRole.Kind(folder.Name, folder.FullName) == "sent");
+      if (sentFolder is null)
+        return;
+      var counts = _archive.FolderCounts(box.Id, sentFolder.FullName);
+      await UiAsync(() => RefreshIndexedFolderCounts(box.Id, sentFolder.FullName, counts))
+        .ConfigureAwait(true);
+      if (SelectedMailbox?.Id.Equals(box.Id, StringComparison.OrdinalIgnoreCase) == true
+          && SelectedFolder?.FullName.Equals(sentFolder.FullName, StringComparison.OrdinalIgnoreCase) == true)
+        await UiAsync(ReloadOpenFolderViaWorkspace).ConfigureAwait(true);
+    }
+    catch {
+    }
   }
 
   private static bool TracksCertifiedReceipts(MailboxAccount? box) =>
@@ -2602,6 +2780,25 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private bool CanGetMessages() =>
     !IsBusy && SelectedMailbox is not null && !SelectedMailbox.IsLocalStore;
 
+  private string PassStatusLine(Result<SyncPassResponse> pass, string ran) {
+    if (!pass.IsSuccess)
+      return string.Join(" ", pass.Messages);
+    if (pass.Value?.AlreadyRunning == true)
+      return Copy.SyncAlreadyRunning;
+    return ran;
+  }
+
+  /// <summary>Import EML/Thunderbird only into local stores — remote mail is synced by the Api.</summary>
+  private bool CanImportIntoLocalStore() =>
+    !IsBusy && SelectedMailbox is { IsLocalStore: true };
+
+  private bool CanMoveSelectedStore() =>
+    !IsBusy
+    && (SelectedFolderNode?.Mailbox ?? SelectedMailbox) is { IsLocalStore: true, StorePath: not null and not "" };
+
+  private bool CanExportLocalArchive() =>
+    !IsBusy && (SelectedFolderNode?.Mailbox ?? SelectedMailbox) is { IsLocalStore: true };
+
   private bool CanStartCompose() =>
     SelectedMailbox is { IsLocalStore: false } && ActiveSession is { IsConnected: true };
 
@@ -2622,8 +2819,48 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private bool CanManageFolders() =>
     CanSessionFolders() && SelectedMailbox is not null;
 
-  private bool CanCreateFolder() =>
-    CanManageFolders();
+  private bool CanCreateFolder() {
+    if (IsBusy)
+      return false;
+    var node = CreateFolderTargetNode();
+    var box = node?.Mailbox ?? SelectedMailbox;
+    if (box is null || !MailboxFolderHostReady(box))
+      return false;
+    return ShowNewFolderFor(node, box);
+  }
+
+  private bool MailboxFolderHostReady(MailboxAccount box) =>
+    box.IsLocalStore
+    || ApiClient() is not null
+    || SessionFor(box) is { IsConnected: true };
+
+  private FolderNodeViewModel? CreateFolderTargetNode() {
+    // Account roots are valid create targets; TargetFolderNodes() excludes them on purpose
+    // (empty/delete/mark apply to folders only).
+    if (SelectedFolderNode is { IsAllEmails: false } primary)
+      return primary;
+    return SelectedFolderNodes.FirstOrDefault(node => node is { IsAllEmails: false });
+  }
+
+  private bool NestedFoldersAllowed(MailboxAccount box) {
+    var rows = FoldersFor(box);
+    return MailFolderNesting.MailboxAllowsNested(
+      MailFolderLayout.For(box),
+      rows.Select(folder => (folder.FullName, folder.Delimiter, folder.CanCreateChildren)));
+  }
+
+  private bool ShowNewFolderFor(FolderNodeViewModel? node, MailboxAccount? box) {
+    if (node is null || box is null)
+      return false;
+    var folder = node.IsAccount ? null : node.Folder;
+    return MailFolderNesting.ShowNewFolder(
+      node.IsAccount,
+      node.IsAllEmails,
+      NestedFoldersAllowed(box),
+      folder?.Name,
+      folder?.FullName,
+      folder?.CanCreateChildren ?? true);
+  }
 
   private bool CanEmptyFolder() {
     var node = TargetFolderNodes().FirstOrDefault();
@@ -2841,6 +3078,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   partial void OnSelectedMailboxChanged(MailboxAccount? value) {
     ConnectCommand.NotifyCanExecuteChanged();
     GetMessagesCommand.NotifyCanExecuteChanged();
+    NotifyLocalArchiveCommands();
     NotifyMessageCommands();
     if (value is null)
       return;
@@ -2860,6 +3098,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       if (value.Folder is { } all)
         SelectedFolder = all;
       OnPropertyChanged(nameof(ShowFolderContext));
+      OnPropertyChanged(nameof(ShowNewFolder));
       OnPropertyChanged(nameof(ShowDetachPst));
       DetachPstCommand.NotifyCanExecuteChanged();
       return;
@@ -2873,12 +3112,15 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       SelectedFolder = InboxOf(account);
     OnPropertyChanged(nameof(ShowFolderContext));
     OnPropertyChanged(nameof(ShowDetachPst));
-    DetachPstCommand.NotifyCanExecuteChanged();
+    NotifyFolderCommands();
   }
 
   public bool ShowFolderContext =>
     SelectedFolderNode is not { IsAllEmails: true }
     && TargetFolderNodes().Count > 0;
+
+  public bool ShowNewFolder =>
+    CanCreateFolder();
 
   public bool ShowDetachPst =>
     !IsBusy
@@ -2888,8 +3130,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   partial void OnIsBusyChanged(bool value) {
     OnPropertyChanged(nameof(ShowDetachPst));
     DetachPstCommand.NotifyCanExecuteChanged();
-    CreateBundleCommand.NotifyCanExecuteChanged();
+    CreateClientBundleCommand.NotifyCanExecuteChanged();
+    CreateServerBundleCommand.NotifyCanExecuteChanged();
     OpenBundleCommand.NotifyCanExecuteChanged();
+    NotifyLocalArchiveCommands();
     NotifyFolderCommands();
   }
 
@@ -2911,8 +3155,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     }
 
     if (MailFolderRole.IsNamespace(value.Name, value.FullName)) {
-      _folderLoad?.Cancel();
-      _work?.Cancel();
+      ClearOpenFolderSession();
+      CancelAndDrop(ref _folderLoad);
       Messages.Clear();
       VisibleMessages.Clear();
       SelectedMessages.Clear();
@@ -2966,9 +3210,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
 
   private void FillEditor(MailboxAccount box) {
     _pendingOauth = null;
-    EditorName = box.DisplayName;
+    EditorName = box.SenderName.Length > 0 ? box.SenderName : box.DisplayName;
     EditorAddress = box.Address;
-    EditorShareAccount = box.Shared;
+    EditorShareAccount = true;
     EditorUsername = box.Username;
     EditorPassword = "";
     EditorGoogleClientId = _files.Current.GoogleClientId;
@@ -3007,8 +3251,51 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     IsBusy = false;
     SignInGoogleCommand.NotifyCanExecuteChanged();
     SignInMicrosoftCommand.NotifyCanExecuteChanged();
-    var result = await _auth.CompleteHubSignInAsync(json, kind);
-    CompleteSignIn(kind, result);
+    _pendingHubJson = json;
+    _pendingHubKind = kind;
+    // Parse Hub session only - do not fetch/renew mailbox tokens on the client.
+    var result = _auth.CompleteHubSignIn(json, kind);
+    await CompleteSignInAsync(kind, result).ConfigureAwait(true);
+  }
+
+  /// <summary>
+  /// Hands the Hub desktop session to the Api host. Client login only enrols;
+  /// the host persists Hub refresh and renews mailbox tokens.
+  /// </summary>
+  private async Task PushHubEnrolmentAsync(string mailboxId, string? authKind, string? json) {
+    if (string.IsNullOrWhiteSpace(mailboxId) || string.IsNullOrWhiteSpace(json))
+      return;
+    try {
+      using var api = PostClientApiClient.TryCreateFromConnectionFile();
+      if (api is null) {
+        Status = "Postclient Api is not reachable. Start the Api host to keep Hub sign-in.";
+        return;
+      }
+
+      var pushed = await api.CompleteHubAsync(mailboxId, authKind ?? "", json).ConfigureAwait(false);
+      if (!pushed.IsSuccess) {
+        var detail = string.Join(" ", pushed.Messages);
+        AppLog.Write("Api Hub enrolment: " + detail);
+        Status = "Could not register Hub session with Api: " + detail;
+        return;
+      }
+
+      var box = MailboxById(mailboxId);
+      if (box is not null) {
+        box.NeedsReauth = false;
+        _files.Save(_files.Current);
+        var node = FolderTree.FirstOrDefault(n => n.Mailbox?.Id == box.Id);
+        node?.NotifyCounts();
+      }
+
+      // Drop any leftover user-profile Hub tokens so startup migration cannot clobber the host.
+      if (_secrets is LayeredSecretStore layered)
+        layered.DiscardUserOauth(mailboxId);
+    }
+    catch (Exception ex) {
+      AppLog.Write(ex);
+      Status = "Could not register Hub session with Api: " + ex.Message;
+    }
   }
 
   public void CancelIdentityHubSignIn(string? message) {
@@ -3022,7 +3309,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   public string HubLoginUrl(string kind) =>
     _auth.DesktopLoginUrl(kind);
 
-  private void CompleteSignIn(string kind, Result<OAuthTokenSet> result) {
+  private async Task CompleteSignInAsync(string kind, Result<OAuthTokenSet> result) {
     if (!result.IsSuccess || result.Value is null) {
       var text = string.Join(" ", result.Messages);
       Status = string.IsNullOrWhiteSpace(text) ? "Sign-in failed." : text;
@@ -3030,6 +3317,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       return;
     }
 
+    var hubJson = _pendingHubJson;
+    var hubKind = _pendingHubKind ?? kind;
     _pendingOauth = result.Value;
     if (!string.IsNullOrWhiteSpace(result.Value.Email)) {
       EditorAddress = result.Value.Email;
@@ -3051,11 +3340,19 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       return;
     }
 
-    WriteMailbox(closeSettings: false);
+    WriteMailbox(closeSettings: false, pushHub: false);
+    var box = SelectedMailbox;
+    if (box is not null && !string.IsNullOrWhiteSpace(hubJson)) {
+      Status = "Signed in as "
+        + (string.IsNullOrWhiteSpace(result.Value.Email) ? "the account" : result.Value.Email)
+        + ". Registering with Postclient Api…";
+      await PushHubEnrolmentAsync(box.Id, hubKind, hubJson).ConfigureAwait(true);
+    }
+
     Status = "Signed in as "
       + (string.IsNullOrWhiteSpace(result.Value.Email) ? "the account" : result.Value.Email)
       + ". Connecting…";
-    _ = ConnectAsync();
+    await ConnectAsync().ConfigureAwait(true);
   }
 
   private MailboxAccount MailboxToSave() {
@@ -3101,8 +3398,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     ShowGoogleSignIn = provider == MailProvider.Gmail;
     ShowMicrosoftSignIn = provider == MailProvider.Outlook;
     var oauth = _pendingOauth is not null
-      || (SelectedMailbox is not null
-          && (MailAuthKind.IsOAuth(SelectedMailbox.AuthKind) || _auth.HasTokens(SelectedMailbox.Id)));
+      || (SelectedMailbox is not null && MailAuthKind.IsOAuth(SelectedMailbox.AuthKind));
     ShowPasswordFields = ShowServerFields && (provider != MailProvider.Outlook || !oauth);
     OauthHint = provider == MailProvider.Gmail || provider == MailProvider.Outlook
       ? Copy.IdentityHubHint
@@ -3234,12 +3530,20 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         FolderTree.Insert(index, node);
       }
       else {
+        node.Mailbox = box;
         var current = index < FolderTree.Count ? FolderTree[index] : null;
         if (!ReferenceEquals(current, node)) {
           FolderTree.Remove(node);
           FolderTree.Insert(Math.Min(index, FolderTree.Count), node);
         }
       }
+
+      if (_quotaByMailbox.TryGetValue(box.Id, out var quota)) {
+        node.Quota = quota;
+        node.NotifyQuota();
+      }
+      else
+        node.NotifyCounts();
 
       SyncFolderChildren(node, box);
       index++;
@@ -3267,9 +3571,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       ?? FolderTree.FirstOrDefault(n => n.Mailbox?.Id == SelectedMailbox?.Id)?.Children.FirstOrDefault()
       ?? FolderTree.FirstOrDefault(n => n.Mailbox?.Id == SelectedMailbox?.Id)
       ?? AllEmailsNode();
-    RemapFolderSelection(selected);
+    var selectionChanged = RemapFolderSelection(selected);
     _syncingTree = false;
-    RestoreFolderTreeSelection();
+    if (selectionChanged)
+      RestoreFolderTreeSelection();
   }
 
   private void EnsureAllEmailsNode() {
@@ -3343,34 +3648,73 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     return keys;
   }
 
-  private void RemapFolderSelection(IReadOnlyList<(string MailboxId, string? Folder)> keys) {
-    SelectedFolderNodes.Clear();
+  /// <summary>
+  /// Remaps selection to current tree nodes. Returns true when TreeView selection restore is required.
+  /// </summary>
+  private bool RemapFolderSelection(IReadOnlyList<(string MailboxId, string? Folder)> keys) {
+    var next = new List<FolderNodeViewModel>();
+    var seen = new HashSet<FolderNodeViewModel>();
     foreach (var (mailboxId, folder) in keys) {
       var node = FindTreeNode(mailboxId, folder);
-      if (node is not null && !SelectedFolderNodes.Contains(node))
-        SelectedFolderNodes.Add(node);
+      if (node is null || !seen.Add(node))
+        continue;
+      next.Add(node);
     }
 
-    if (SelectedFolderNode is not null && !SelectedFolderNodes.Contains(SelectedFolderNode))
-      SelectedFolderNodes.Insert(0, SelectedFolderNode);
-    else if (SelectedFolderNode is null && SelectedFolderNodes.Count > 0)
-      SelectedFolderNode = SelectedFolderNodes[0];
+    if (SelectedFolderNode is not null && seen.Add(SelectedFolderNode))
+      next.Insert(0, SelectedFolderNode);
+    else if (SelectedFolderNode is null && next.Count > 0)
+      SelectedFolderNode = next[0];
+
+    var unchanged = SelectedFolderNodes.Count == next.Count
+      && SelectedFolderNodes.Zip(next).All(pair => ReferenceEquals(pair.First, pair.Second));
+    if (unchanged)
+      return false;
+
+    SelectedFolderNodes.Clear();
+    foreach (var node in next)
+      SelectedFolderNodes.Add(node);
+    return true;
   }
 
-  private void SyncFolderChildren(FolderNodeViewModel node, MailboxAccount box) {
-    var previous = SnapshotFolderExpand(node.Children);
-    node.Children.Clear();
+  /// <summary>
+  /// Incrementally syncs folder nodes under an account: add / remove / reparent / reorder without Children.Clear().
+  /// </summary>
+  private void SyncFolderChildren(FolderNodeViewModel account, MailboxAccount box) {
     var rows = FoldersFor(box);
     var known = rows.Select(r => r.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var layout = MailFolderLayout.For(box);
+    var expand = SnapshotFolderExpand(account.Children);
     var map = new Dictionary<string, FolderNodeViewModel>(StringComparer.OrdinalIgnoreCase);
-    foreach (var folder in rows) {
-      var expanded = previous.TryGetValue(folder.FullName, out var keep)
-        ? keep
-        : SavedFolderExpanded(box, folder.FullName);
-      var childNode = FolderNodeViewModel.ForFolder(box, folder, expanded);
-      childNode.RetentionDays = MailRetention.DaysFor(box.Id, folder.FullName, _files.Current.Retention);
-      map[folder.FullName] = childNode;
+    CollectFolderNodes(account.Children, map);
+
+    foreach (var orphan in map.Keys.Where(name => !known.Contains(name)).ToList()) {
+      DetachFolderNode(account, map[orphan]);
+      map.Remove(orphan);
     }
+
+    foreach (var folder in rows) {
+      if (map.TryGetValue(folder.FullName, out var child)) {
+        child.Mailbox = box;
+      }
+      else {
+        var expanded = expand.TryGetValue(folder.FullName, out var keep)
+          ? keep
+          : SavedFolderExpanded(box, folder.FullName);
+        child = FolderNodeViewModel.ForFolder(box, folder, expanded);
+        map[folder.FullName] = child;
+      }
+
+      child.RetentionDays = MailRetention.DaysFor(box.Id, folder.FullName, _files.Current.Retention);
+      child.NotifyCounts();
+    }
+
+    var desired = new Dictionary<string, List<FolderNodeViewModel>>(StringComparer.OrdinalIgnoreCase) {
+      [""] = []
+    };
+    foreach (var folder in rows)
+      desired[folder.FullName] = [];
+
     foreach (var folder in rows
       .OrderBy(f => MailFolderRole.SortKey(f.Name, f.FullName))
       .ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase)) {
@@ -3379,15 +3723,98 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         folder.Name,
         folder.FullName,
         known,
-        MailFolderLayout.For(box),
+        layout,
         folder.Delimiter);
-      if (parentPath is not null && map.TryGetValue(parentPath, out var parent))
-        parent.Children.Add(child);
-      else
-        node.Children.Add(child);
+      var parentKey = parentPath is not null && map.ContainsKey(parentPath) ? parentPath : "";
+      desired[parentKey].Add(child);
     }
 
-    node.NotifyCounts();
+    foreach (var folder in rows) {
+      var child = map[folder.FullName];
+      var parentPath = MailFolderRole.DisplayParent(
+        folder.Name,
+        folder.FullName,
+        known,
+        layout,
+        folder.Delimiter);
+      var desiredParent = parentPath is not null && map.TryGetValue(parentPath, out var parent)
+        ? parent
+        : account;
+      var currentParent = FindFolderParent(account, child);
+      if (currentParent is not null && !ReferenceEquals(currentParent, desiredParent))
+        currentParent.Children.Remove(child);
+    }
+
+    SyncOrderedChildren(account.Children, desired[""]);
+    foreach (var folder in rows)
+      SyncOrderedChildren(map[folder.FullName].Children, desired[folder.FullName]);
+
+    account.NotifyCounts();
+  }
+
+  private static void CollectFolderNodes(
+    IEnumerable<FolderNodeViewModel> nodes,
+    IDictionary<string, FolderNodeViewModel> map) {
+    foreach (var node in nodes) {
+      if (node.Folder?.FullName is { Length: > 0 } name)
+        map[name] = node;
+      CollectFolderNodes(node.Children, map);
+    }
+  }
+
+  private static void DetachFolderNode(FolderNodeViewModel root, FolderNodeViewModel target) {
+    if (root.Children.Remove(target))
+      return;
+    foreach (var child in root.Children.ToList())
+      DetachFolderNode(child, target);
+  }
+
+  private static FolderNodeViewModel? FindFolderParent(FolderNodeViewModel root, FolderNodeViewModel target) {
+    foreach (var child in root.Children) {
+      if (ReferenceEquals(child, target))
+        return root;
+      var nested = FindFolderParent(child, target);
+      if (nested is not null)
+        return nested;
+    }
+
+    return null;
+  }
+
+  private static void SyncOrderedChildren(
+    ObservableCollection<FolderNodeViewModel> target,
+    IReadOnlyList<FolderNodeViewModel> desired) {
+    for (var i = target.Count - 1; i >= 0; i--) {
+      if (!ContainsRef(desired, target[i]))
+        target.RemoveAt(i);
+    }
+
+    for (var i = 0; i < desired.Count; i++) {
+      var want = desired[i];
+      var at = IndexOfRef(target, want);
+      if (at < 0)
+        target.Insert(i, want);
+      else if (at != i)
+        target.Move(at, i);
+    }
+  }
+
+  private static bool ContainsRef(IReadOnlyList<FolderNodeViewModel> list, FolderNodeViewModel node) {
+    for (var i = 0; i < list.Count; i++) {
+      if (ReferenceEquals(list[i], node))
+        return true;
+    }
+
+    return false;
+  }
+
+  private static int IndexOfRef(IList<FolderNodeViewModel> list, FolderNodeViewModel node) {
+    for (var i = 0; i < list.Count; i++) {
+      if (ReferenceEquals(list[i], node))
+        return i;
+    }
+
+    return -1;
   }
 
   private bool SavedFolderExpanded(MailboxAccount box, string? folder) =>
@@ -3459,70 +3886,194 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     return null;
   }
 
-  private async Task LoadFoldersAsync(MailboxAccount box, IMailSession session, CancellationToken token) {
-    var result = await session.ListFoldersAsync(token).ConfigureAwait(false);
-    if (!result.IsSuccess) {
-      await UiAsync(() => Status = string.Join(" ", result.Messages)).ConfigureAwait(false);
-      return;
+  private async Task LoadFoldersAsync(
+    MailboxAccount box,
+    IMailSession session,
+    CancellationToken token,
+    bool openSelectedFolder = true) {
+    Result<IReadOnlyList<MailFolderInfo>>? result = null;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      result = await session.ListFoldersAsync(token).ConfigureAwait(false);
+      if (result.IsSuccess && result.Value is { Count: > 0 })
+        break;
+      if (attempt < 2)
+        await Task.Delay(TimeSpan.FromMilliseconds(400 * (attempt + 1)), token).ConfigureAwait(false);
     }
 
+    if (result is null || !result.IsSuccess || result.Value is null || result.Value.Count == 0) {
+      var archiveNames = _archive.ListFolders(box.Id);
+      if (archiveNames.Count > 0) {
+        result = Result<IReadOnlyList<MailFolderInfo>>.Ok(
+          archiveNames.Select(name => new MailFolderInfo {
+            Name = MailFolderRole.DisplayName(null, name),
+            FullName = name
+          }).ToList());
+      }
+      else if (result is null || !result.IsSuccess) {
+        await UiAsync(() => Status = result is null
+          ? "Could not list folders."
+          : string.Join(" ", result.Messages)).ConfigureAwait(false);
+        return;
+      }
+    }
+
+    var loadFolder = "";
+    await UiAsync(() => loadFolder = ApplyFolderList(box, result.Value ?? [])).ConfigureAwait(false);
+    // Background folder reconcile must not cancel an in-flight message load / steal the open folder.
+    if (openSelectedFolder && !string.IsNullOrWhiteSpace(loadFolder))
+      KickFolderLoad(loadFolder);
+
+    await RefreshQuotaAsync(box, session, token).ConfigureAwait(false);
+  }
+
+  /// <summary>
+  /// Applies folder rows from Api sync snapshot or a live list. Returns selected folder full name when this mailbox is selected.
+  /// When the folder set is unchanged, updates unread/total in place so the sidebar TreeView does not rebuild/jump.
+  /// </summary>
+  private string ApplyFolderList(
+    MailboxAccount box,
+    IReadOnlyList<MailFolderInfo> folders,
+    bool preserveMissing = false) {
     var fromArchive = MailFolderLayout.For(box).PreferGmailSystemPaths;
     if (fromArchive)
       EnsureArchive(box.Id);
-    var rows = (result.Value ?? [])
+    var infos = folders
       .Select(folder => {
-        var unread = folder.Unread;
-        var total = folder.Total;
-        if (fromArchive && total == 0 && unread == 0) {
-          var counts = _archive.FolderCounts(box.Id, folder.FullName);
-          unread = counts.Unread;
-          total = counts.Total;
-        }
+        var counts = _archive.FolderCounts(box.Id, folder.FullName);
+        var authoritative = fromArchive
+          || _catalogFolders.Contains(CatalogKey(box.Id, folder.FullName));
+        var resolved = MailFolderStats.ResolveListedCounts(
+          folder.Total,
+          folder.Unread,
+          counts.Total,
+          counts.Unread,
+          authoritative);
 
-        return new FolderRowViewModel {
+        return new MailFolderInfo {
           FullName = folder.FullName,
           Name = folder.Name,
-          Unread = unread,
-          Total = total,
-          Delimiter = folder.Delimiter
+          Unread = resolved.Unread,
+          Total = resolved.Total,
+          Delimiter = folder.Delimiter,
+          CanCreateChildren = folder.CanCreateChildren
         };
       })
       .ToList();
-    var loadFolder = "";
-    await UiAsync(() => {
-      _foldersByMailbox[box.Id] = rows;
+    var apply = MergeFolderRows(box.Id, infos, preserveMissing);
+    if (apply == FolderRowsApply.Unchanged)
+      return SelectedMailbox?.Id == box.Id ? SelectedFolder?.FullName ?? "" : "";
+    if (apply == FolderRowsApply.CountsUpdated)
+      return SelectedMailbox?.Id == box.Id ? SelectedFolder?.FullName ?? "" : "";
+
+    var account = FolderTree.FirstOrDefault(n =>
+      n.Mailbox is { } bound && bound.Id.Equals(box.Id, StringComparison.OrdinalIgnoreCase));
+    if (account is null) {
       RebuildFolderTree();
-      if (SelectedMailbox?.Id != box.Id)
-        return;
-      SyncFoldersCollection(box);
-      var wanted = SelectedFolderNode?.Mailbox?.Id == box.Id ? SelectedFolderNode.Folder?.FullName : null;
-      _suppressFolderLoad = true;
-      try {
-        SelectedFolder = rows.FirstOrDefault(f => f.FullName.Equals(wanted, StringComparison.OrdinalIgnoreCase))
-          ?? InboxOf(box)
-          ?? rows.FirstOrDefault();
-      }
-      finally {
-        _suppressFolderLoad = false;
-      }
-
-      if (SelectedFolder is not null)
-        loadFolder = SelectedFolder.FullName;
-    }).ConfigureAwait(false);
-
-    if (!string.IsNullOrWhiteSpace(loadFolder))
-      KickFolderLoad(loadFolder);
-
-    var quota = await session.GetQuotaAsync(token).ConfigureAwait(false);
-    if (quota.IsSuccess && quota.Value is { } info) {
-      await UiAsync(() => {
-        var node = FolderTree.FirstOrDefault(n => n.Mailbox?.Id == box.Id);
-        if (node is null)
-          return;
-        node.Quota = info;
-        node.NotifyQuota();
-      }).ConfigureAwait(false);
     }
+    else {
+      _syncingTree = true;
+      var selected = SnapshotFolderSelection();
+      SyncFolderChildren(account, box);
+      RefreshAllEmailsCounts();
+      var selectedBoxId = SelectedFolderNode?.IsAllEmails == true
+        ? FolderNodeViewModel.AllEmailsId
+        : SelectedFolderNode?.Mailbox?.Id ?? SelectedMailbox?.Id;
+      var selectedFolder = SelectedFolderNode?.IsAllEmails == true
+        ? FolderNodeViewModel.AllEmailsId
+        : SelectedFolderNode?.Folder?.FullName ?? SelectedFolder?.FullName;
+      SelectedFolderNode = FindTreeNode(selectedBoxId, selectedFolder)
+        ?? FolderNodeFor(box, "inbox")
+        ?? account.Children.FirstOrDefault()
+        ?? account
+        ?? AllEmailsNode();
+      var selectionChanged = RemapFolderSelection(selected);
+      _syncingTree = false;
+      if (selectionChanged)
+        RestoreFolderTreeSelection();
+    }
+
+    if (SelectedMailbox?.Id != box.Id)
+      return "";
+    SyncFoldersCollection(box);
+    var wanted = SelectedFolderNode?.Mailbox?.Id == box.Id ? SelectedFolderNode.Folder?.FullName : null;
+    var mergedRows = FoldersFor(box);
+    _suppressFolderLoad = true;
+    try {
+      SelectedFolder = mergedRows.FirstOrDefault(f => f.FullName.Equals(wanted, StringComparison.OrdinalIgnoreCase))
+        ?? InboxOf(box)
+        ?? mergedRows.FirstOrDefault();
+    }
+    finally {
+      _suppressFolderLoad = false;
+    }
+
+    return SelectedFolder?.FullName ?? "";
+  }
+
+  private enum FolderRowsApply {
+    Unchanged,
+    CountsUpdated,
+    StructureChanged
+  }
+
+  /// <summary>
+  /// Merges Api folder rows via FolderTreeModel Strategy (Snapshot vs Live).
+  /// </summary>
+  private FolderRowsApply MergeFolderRows(
+    string mailboxId,
+    IReadOnlyList<MailFolderInfo> next,
+    bool preserveMissing = false) {
+    EnsureMailWorkspace();
+    if (_workspace!.Tree.FoldersFor(mailboxId).Count == 0
+        && _foldersByMailbox.TryGetValue(mailboxId, out var seeded)
+        && seeded.Count > 0)
+      _workspace.Tree.Replace(mailboxId, seeded);
+
+    var merge = preserveMissing
+      ? _workspace.Tree.ApplySnapshot(mailboxId, next)
+      : _workspace.Tree.ApplyLiveList(mailboxId, next);
+    _foldersByMailbox[mailboxId] = _workspace.Tree.MutableFolders(mailboxId);
+    return merge switch {
+      Mail.FolderTree.FolderMergeResult.StructureChanged => FolderRowsApply.StructureChanged,
+      Mail.FolderTree.FolderMergeResult.CountsUpdated => NotifyCountsAndReturn(),
+      _ => FolderRowsApply.Unchanged
+    };
+
+    FolderRowsApply NotifyCountsAndReturn() {
+      NotifyFolderCounts();
+      return FolderRowsApply.CountsUpdated;
+    }
+  }
+
+  private async Task RefreshQuotaAsync(MailboxAccount box, IMailSession session, CancellationToken token) {
+    if (box.IsLocalStore)
+      return;
+    var quota = await session.GetQuotaAsync(token).ConfigureAwait(false);
+    if (quota.IsSuccess && quota.Value is { } info)
+      await UiAsync(() => ApplyMailboxQuota(box, info)).ConfigureAwait(false);
+    // Do not flip NeedsReauth from quota alone - host sync status owns that flag.
+    // A startup race (Hub refresh still settling) must not block later quota retries.
+  }
+
+  private void ApplyMailboxQuota(MailboxAccount box, MailboxQuota info) {
+    _quotaByMailbox[box.Id] = info;
+    var node = FolderTree.FirstOrDefault(n => n.Mailbox?.Id == box.Id);
+    if (node is null)
+      return;
+    node.Quota = info;
+    node.NotifyQuota();
+  }
+
+  private void NoteMailboxAuthFailure(MailboxAccount box, IEnumerable<string> messages) {
+    var text = string.Join("; ", messages);
+    if (!MailAuthFailure.IsPermanent(text))
+      return;
+    if (box.NeedsReauth)
+      return;
+    box.NeedsReauth = true;
+    var node = FolderTree.FirstOrDefault(n => n.Mailbox?.Id == box.Id);
+    node?.NotifyCounts();
+    NotifyFolderCommands();
   }
 
   private void SyncFoldersCollection(MailboxAccount box) {
@@ -3593,12 +4144,35 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       await LoadFoldersAsync(box, live, CancellationToken.None);
   }
 
-  public async Task<string> RunAllRulesAsync() {
-    var rules = MailRuleEngine.Ready(ActiveRules()).ToList();
+  public Task<string> RunAllRulesAsync() =>
+    RunAllRulesAsync(MailPolicyScope.Server);
+
+  public async Task<string> RunAllRulesAsync(MailPolicyScope scope) {
+    var localOnly = scope == MailPolicyScope.Client;
+    var rules = MailRuleEngine.Ready(ActiveRules())
+      .Where(r => AppConfigurationService.IsClientMailbox(r.MailboxId, _files.Current.Mailboxes) == localOnly)
+      .ToList();
     if (rules.Count == 0)
       return Copy.RulesNone;
+
+    if (!localOnly) {
+      var api = ApiClient();
+      if (api is null || !Mailboxes.Any(box => !box.IsLocalStore))
+        return "No server mailboxes for Api rules.";
+      var pass = await api.RunPassAsync().ConfigureAwait(false);
+      if (!pass.IsSuccess) {
+        var fail = string.Join(" ", pass.Messages);
+        Status = fail;
+        return fail;
+      }
+
+      var line = PassStatusLine(pass, "Rules ran on Postclient Api.");
+      Status = line;
+      return line;
+    }
+
     var matched = 0;
-    foreach (var box in Mailboxes.ToList()) {
+    foreach (var box in Mailboxes.Where(b => b.IsLocalStore).ToList()) {
       if (!rules.Any(r => MailRuleEngine.TargetsMailbox(r, box.Id)))
         continue;
       await EnsureFoldersForRulesAsync(box.Id);
@@ -3620,11 +4194,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       }
     }
 
-    if (SelectedMailbox is not null && SelectedFolder is not null)
-      ShowArchive(SelectedMailbox.Id, SelectedFolder.FullName);
-    var line = string.Format(Copy.RulesRan, matched);
-    Status = line;
-    return line;
+    RefreshOpenList();
+    var localLine = string.Format(Copy.RulesRan, matched);
+    Status = localLine;
+    return localLine;
   }
 
   private async Task ApplyIncomingRulesAsync(
@@ -3632,7 +4205,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     IReadOnlyList<MailMessageHeader> headers,
     CancellationToken token) {
     var box = SelectedMailbox;
-    if (box is null)
+    if (box is null || !box.IsLocalStore)
       return;
     foreach (var rule in MailRuleEngine.Ready(ActiveRules()).Where(r => MailRuleEngine.TargetsMailbox(r, box.Id)))
       await EnsureFoldersForRulesAsync(MailRuleEngine.FolderMailbox(rule));
@@ -3646,7 +4219,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     IReadOnlyList<MailMessageHeader> headers,
     IReadOnlyList<(string Name, string FullName)> folders,
     CancellationToken token) {
-    var rules = MailRuleEngine.Ready(ActiveRules()).ToList();
+    var local = box.IsLocalStore;
+    var rules = MailRuleEngine.Ready(ActiveRules())
+      .Where(r => AppConfigurationService.IsClientMailbox(r.MailboxId, _files.Current.Mailboxes) == local)
+      .ToList();
     if (rules.Count == 0 || headers.Count == 0)
       return 0;
     var moves = new Dictionary<string, List<uint>>(StringComparer.OrdinalIgnoreCase);
@@ -3702,7 +4278,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       foreach (var pair in moves) {
         var moved = await session.MoveMessagesAsync(folder, pair.Value, pair.Key, token);
         if (moved.IsSuccess)
-          DropArchived(box.Id, folder, pair.Value);
+          _archive.RelocateUids(box.Id, folder, pair.Key, pair.Value);
       }
 
       if (read.Count > 0) {
@@ -3857,135 +4433,23 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       return _connections.TryGetValue(box.Id, out var session) ? session : null;
   }
 
-  private IMailSession? SyncSessionFor(MailboxAccount? box) {
-    if (box is null)
-      return null;
-    lock (_connections) {
-      if (_syncConnections.TryGetValue(box.Id, out var sync) && sync.IsConnected)
-        return sync;
-      if (box.IsLocalStore && _connections.TryGetValue(box.Id, out var local) && local.IsConnected)
-        return local;
-      return null;
-    }
-  }
+  private IMailSession? SyncSessionFor(MailboxAccount? box) =>
+    SessionFor(box);
 
   private static bool UsesImap(MailboxAccount box) =>
     !box.IsLocalStore && !MailProtocol.IsPop3(box.IncomingProtocol);
-
-  private void KickSyncSession(MailboxAccount box, string password) {
-    if (!UsesImap(box))
-      return;
-    int gen;
-    lock (_connections) {
-      if (_syncConnections.TryGetValue(box.Id, out var sync) && sync.IsConnected)
-        return;
-      if (!_syncOpening.Add(box.Id))
-        return;
-      _syncFailUtc.Remove(box.Id);
-      _syncGen.TryGetValue(box.Id, out var current);
-      gen = current + 1;
-      _syncGen[box.Id] = gen;
-    }
-
-    _ = OpenSyncSessionAsync(box, password, gen);
-  }
-
-  private async Task OpenSyncSessionAsync(MailboxAccount box, string password, int gen) {
-    var session = _sessions.Create(box);
-    var stored = false;
-    var failed = false;
-    try {
-      var connected = await session.ConnectAsync(box, password, CancellationToken.None).ConfigureAwait(false);
-      if (!connected.IsSuccess) {
-        failed = true;
-        return;
-      }
-
-      IMailSession? previous = null;
-      lock (_connections) {
-        var current = _syncGen.TryGetValue(box.Id, out var now) && now == gen;
-        var uiLive = _connections.TryGetValue(box.Id, out var ui) && ui.IsConnected;
-        if (current && uiLive) {
-          _syncConnections.TryGetValue(box.Id, out previous);
-          _syncConnections[box.Id] = session;
-          _syncFailUtc.Remove(box.Id);
-          stored = true;
-        }
-      }
-
-      if (previous is not null && !ReferenceEquals(previous, session))
-        await previous.DisposeAsync().ConfigureAwait(false);
-    }
-    catch {
-      failed = !stored;
-    }
-    finally {
-      lock (_connections) {
-        _syncOpening.Remove(box.Id);
-        if (!stored && failed)
-          _syncFailUtc[box.Id] = DateTimeOffset.UtcNow;
-      }
-
-      if (!stored) {
-        try {
-          await session.DisposeAsync().ConfigureAwait(false);
-        }
-        catch {
-        }
-      }
-    }
-  }
-
-  private bool SyncSessionPending() {
-    var now = DateTimeOffset.UtcNow;
-    var pending = false;
-    foreach (var box in Mailboxes) {
-      if (!UsesImap(box))
-        continue;
-      if (SessionFor(box) is not { IsConnected: true })
-        continue;
-      if (SyncSessionFor(box) is { IsConnected: true })
-        continue;
-      lock (_connections) {
-        if (_syncOpening.Contains(box.Id)) {
-          pending = true;
-          continue;
-        }
-
-        if (_syncFailUtc.TryGetValue(box.Id, out var failed) && now - failed < TimeSpan.FromSeconds(20))
-          continue;
-      }
-
-      KickSyncSession(box, PasswordFor(box));
-      pending = true;
-    }
-
-    return pending;
-  }
 
   private List<IMailSession> TakeSessions(string? mailboxId = null) {
     var sessions = new List<IMailSession>();
     lock (_connections) {
       if (mailboxId is null) {
         sessions.AddRange(_connections.Values);
-        sessions.AddRange(_syncConnections.Values);
         _connections.Clear();
-        _syncConnections.Clear();
-        _syncGen.Clear();
-        _syncFailUtc.Clear();
-        _syncOpening.Clear();
         return sessions;
       }
 
-      if (_syncGen.TryGetValue(mailboxId, out var gen))
-        _syncGen[mailboxId] = gen + 1;
-      else
-        _syncGen[mailboxId] = 1;
-      _syncFailUtc.Remove(mailboxId);
       if (_connections.Remove(mailboxId, out var ui))
         sessions.Add(ui);
-      if (_syncConnections.Remove(mailboxId, out var sync))
-        sessions.Add(sync);
     }
 
     return sessions;
@@ -4015,12 +4479,28 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         await UiAsync(() => missingFolders = !_foldersByMailbox.ContainsKey(box.Id)).ConfigureAwait(false);
         if (missingFolders)
           await LoadFoldersAsync(box, live, token).ConfigureAwait(false);
-        KickSyncSession(box, password);
+        else
+          await RefreshQuotaAsync(box, live, token).ConfigureAwait(false);
         await FlushPendingFlagsAsync(box).ConfigureAwait(false);
         return true;
       }
 
-      var session = _sessions.Create(box);
+      IMailSession session;
+      if (box.IsLocalStore)
+        session = _sessions.Create(box);
+      else {
+        var api = ApiClient();
+        if (api is null) {
+          await UiAsync(() => {
+            if (SelectedMailbox?.Id == box.Id)
+              Status = "Postclient Api is not running. Start the Api host for IMAP/SMTP mailboxes.";
+          }).ConfigureAwait(false);
+          return false;
+        }
+
+        session = new ServerMailSession(box, _archive, api);
+      }
+
       var connected = await session.ConnectAsync(box, password, token).ConfigureAwait(false);
       if (!connected.IsSuccess) {
         await session.DisposeAsync().ConfigureAwait(false);
@@ -4038,18 +4518,21 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       }
 
       await UiAsync(() => {
-        if (SelectedMailbox?.Id == box.Id)
+        if (SelectedMailbox?.Id == box.Id) {
           StartComposeCommand.NotifyCanExecuteChanged();
+          NotifyFolderCommands();
+        }
       }).ConfigureAwait(false);
       if (previous is not null)
         await previous.DisposeAsync().ConfigureAwait(false);
       if (session is PstMailSession pst)
         pst.StorePathChanged += path => PersistPstStorePath(box, path);
       await LoadFoldersAsync(box, session, token).ConfigureAwait(false);
-      KickSyncSession(box, password);
       await FlushPendingFlagsAsync(box).ConfigureAwait(false);
       await UiAsync(() => {
-        EnsureIndexing(box.Id);
+        if (box.IsLocalStore)
+          EnsureIndexing(box.Id);
+        StartComposeCommand.NotifyCanExecuteChanged();
         NotifyFolderCommands();
       }).ConfigureAwait(false);
       return true;
@@ -4088,6 +4571,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   }
 
   private async Task ConnectIdleMailboxesAsync() {
+    var remoteFail = 0;
+    string? remoteDetail = null;
+
     foreach (var box in Mailboxes.ToList()) {
       if (SessionFor(box) is { IsConnected: true })
         continue;
@@ -4095,16 +4581,29 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         if (_connecting.Contains(box.Id))
           continue;
       }
-      var oauth = MailAuthKind.IsOAuth(box.AuthKind) || _auth.HasTokens(box.Id);
+      var oauth = MailAuthKind.IsOAuth(box.AuthKind);
       var password = PasswordFor(box);
       if (!box.IsLocalStore && string.IsNullOrWhiteSpace(password) && !oauth)
         continue;
       try {
-        await ConnectMailboxCoreAsync(box, password, CancellationToken.None).ConfigureAwait(false);
+        var ok = await ConnectMailboxCoreAsync(box, password, CancellationToken.None).ConfigureAwait(false);
+        if (!ok && !box.IsLocalStore) {
+          remoteFail++;
+          remoteDetail ??= ApiClient() is null
+            ? "Postclient Api is not reachable. Start the Api host (UI + Api) for IMAP/SMTP mailboxes."
+            : null;
+        }
       }
-      catch {
+      catch (Exception ex) {
+        if (!box.IsLocalStore) {
+          remoteFail++;
+          remoteDetail ??= ex.Message;
+        }
       }
     }
+
+    if (remoteFail > 0 && remoteDetail is not null)
+      await UiAsync(() => Status = remoteDetail).ConfigureAwait(false);
   }
 
   private void ApplyFolderSync(
@@ -4143,90 +4642,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     }
 
     return _archive.TryGet(mailboxId) is not null;
-  }
-
-  private async Task LoadMessagesAsync(
-    string folder,
-    CancellationToken token,
-    bool resumeBodies = false,
-    bool yieldAfterFirst = false,
-    MailboxAccount? mailbox = null) {
-    var box = mailbox ?? SelectedMailbox;
-    if (box is null)
-      return;
-    await ShowArchiveAsync(box.Id, folder, token).ConfigureAwait(false);
-    var session = SessionFor(box);
-    if (session is not { IsConnected: true }) {
-      await UiAsync(() => Status = ArchiveFiles.Hint()).ConfigureAwait(false);
-      return;
-    }
-
-    var painted = false;
-    while (true) {
-      var known = await Task.Run(() => _archive.Uids(box.Id, folder), token).ConfigureAwait(false);
-      var epoch = Volatile.Read(ref _mailEpoch);
-      var result = await session.ListMessagesAsync(folder, known, token, IndexUiChunk).ConfigureAwait(false);
-      if (!result.IsSuccess) {
-        await UiAsync(() =>
-          Status = string.Join(" ", result.Messages) + " Showing local archive. " + ArchiveFiles.Hint())
-          .ConfigureAwait(false);
-        return;
-      }
-
-      token.ThrowIfCancellationRequested();
-      var applyFlags = Volatile.Read(ref _mailEpoch) == epoch;
-      var sync = result.Value ?? new MailFolderSync();
-      ApplyFolderSync(box.Id, folder, sync, applyFlags);
-      var fresh = sync.Headers.Where(h => !known.Contains(h.Id)).ToList();
-      if (known.Count > 0) {
-        await UiAsync(() => {
-          if (SelectedMailbox?.Id == box.Id)
-            NoticeNewMail(fresh);
-        }).ConfigureAwait(false);
-      }
-      await ApplyIncomingRulesAsync(folder, fresh, token).ConfigureAwait(false);
-      await ShowArchiveAsync(box.Id, folder, token).ConfigureAwait(false);
-      if (!painted) {
-        painted = true;
-        await UiAsync(() => {
-          IsBusy = false;
-          NotifyFolderCommands();
-        }).ConfigureAwait(false);
-        if (yieldAfterFirst && sync.Incomplete) {
-          await UiAsync(() => Status = ArchiveFiles.Hint()).ConfigureAwait(false);
-          _ = FinishFolderListAsync(box, folder, token, resumeBodies);
-          return;
-        }
-      }
-
-      if (!sync.Incomplete)
-        break;
-    }
-
-    await UiAsync(() => MarkFolderCataloged(box, folder, session)).ConfigureAwait(false);
-    if (TracksCertifiedReceipts(box) && MailFolderRole.Kind(null, folder) == "sent") {
-      await IngestReceiptFoldersAsync(token).ConfigureAwait(false);
-      await UiAsync(OverlaySentMarks).ConfigureAwait(false);
-    }
-
-    await UiAsync(() => Status = ArchiveFiles.Hint()).ConfigureAwait(false);
-    if (resumeBodies && IsInitialSyncComplete(box.Id))
-      await UiAsync(() => EnsureBodyBackfill(box.Id)).ConfigureAwait(false);
-  }
-
-  private async Task FinishFolderListAsync(
-    MailboxAccount box,
-    string folder,
-    CancellationToken token,
-    bool resumeBodies) {
-    try {
-      await LoadMessagesAsync(folder, token, resumeBodies, mailbox: box).ConfigureAwait(false);
-    }
-    catch (OperationCanceledException) {
-    }
-    catch (Exception ex) when (!token.IsCancellationRequested) {
-      ReportFolderFailure(ex);
-    }
   }
 
   private async Task IngestReceiptFoldersAsync(CancellationToken token) {
@@ -4472,9 +4887,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       ?? SelectedMailbox;
     if (box is null)
       return;
-    var eml = _archive.EmlPath(box.Id, header.Folder, header.Id)
-      ?? MailArchiveLayout.EmlPath(box, Mailboxes, header.Folder, header.Id);
-    var body = await MimeBody.TryFromEmlAsync(header.Folder, header.Id, eml, token).ConfigureAwait(false);
+    // Only open an on-disk EML when the archive DB points at it. Layout-path fallback can
+    // pick up an orphan file from a recycled UID and show the wrong body (e.g. old Sent).
+    MailMessageBody? body = null;
+    var eml = _archive.EmlPath(box.Id, header.Folder, header.Id);
+    if (!string.IsNullOrWhiteSpace(eml) && File.Exists(eml))
+      body = await MimeBody.TryFromEmlAsync(header.Folder, header.Id, eml, token).ConfigureAwait(false);
     if (body is null && SessionFor(box) is { IsConnected: true } session) {
       await UiAsync(() => Status = Copy.OpeningMessage).ConfigureAwait(false);
       var result = await session.GetMessageAsync(header.Folder, header.Id, token).ConfigureAwait(false);
@@ -4484,6 +4902,16 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       }
 
       body = result.Value;
+    }
+
+    // Prefer full MIME (HTML + styles) over archive text-only payloads.
+    if (body is not null
+        && string.IsNullOrWhiteSpace(body.Html)
+        && body.RawEml.Length > 0) {
+      var fromRaw = await MimeBody.TryFromEmlBytesAsync(
+        header.Folder, header.Id, body.RawEml, token, body.Header).ConfigureAwait(false);
+      if (fromRaw is not null)
+        body = fromRaw;
     }
 
     if (body is null) {
@@ -4759,24 +5187,6 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     }
   }
 
-  private static void ShowArchiveHint() {
-  }
-
-  private async Task ShowArchiveAsync(string mailboxId, string folder, CancellationToken token) {
-    var rows = await Task.Run(() => _archive.ListFolder(mailboxId, folder), token).ConfigureAwait(false);
-    token.ThrowIfCancellationRequested();
-    await UiAsync(() => {
-      if (SelectedMailbox?.Id != mailboxId
-          || SelectedFolder is null
-          || !SelectedFolder.FullName.Equals(folder, StringComparison.OrdinalIgnoreCase))
-        return;
-      BindArchive(mailboxId, folder, rows);
-    }).ConfigureAwait(false);
-  }
-
-  private void ShowArchive(string mailboxId, string folder) =>
-    BindArchive(mailboxId, folder, _archive.ListFolder(mailboxId, folder));
-
   private void PaintSpam(IEnumerable<MessageRowViewModel> rows) {
     foreach (var box in rows.GroupBy(row => row.MailboxId)) {
       foreach (var folder in box.GroupBy(row => row.Header.Folder)) {
@@ -4958,6 +5368,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
 
   private void TrackConnectedMailboxes() {
     foreach (var box in Mailboxes) {
+      // Client pipeline indexes local stores only; Api sync owns remote mailboxes.
+      if (!box.IsLocalStore)
+        continue;
       if (SessionFor(box) is { IsConnected: true })
         _indexMailboxes.Add(box.Id);
     }
@@ -5020,6 +5433,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     foreach (var session in TakeSessions(mailboxId))
       await session.DisposeAsync();
     _foldersByMailbox.Remove(mailboxId);
+    _quotaByMailbox.Remove(mailboxId);
     if (SelectedMailbox?.Id == mailboxId) {
       Messages.Clear();
       RebuildVisible();
@@ -5059,9 +5473,18 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     MarkFolderUnreadCommand.NotifyCanExecuteChanged();
     DeleteCustomFolderCommand.NotifyCanExecuteChanged();
     DetachPstCommand.NotifyCanExecuteChanged();
+    NotifyLocalArchiveCommands();
     OnPropertyChanged(nameof(ShowFolderContext));
+    OnPropertyChanged(nameof(ShowNewFolder));
     OnPropertyChanged(nameof(ShowDetachPst));
     OnPropertyChanged(nameof(EmptyFolderLabel));
+  }
+
+  private void NotifyLocalArchiveCommands() {
+    ImportEmlCommand.NotifyCanExecuteChanged();
+    ImportThunderbirdCommand.NotifyCanExecuteChanged();
+    MoveStoreCommand.NotifyCanExecuteChanged();
+    ExportArchiveCommand.NotifyCanExecuteChanged();
   }
 
   partial void OnHasReadingFilesChanged(bool value) =>
@@ -5107,7 +5530,10 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private IReadOnlyList<uint> TargetIds(IReadOnlyList<MessageRowViewModel>? rows = null) =>
     (rows ?? TargetRows()).Select(r => r.Header.Id).ToList();
 
-  private async Task MoveRowsAsync(IReadOnlyList<MessageRowViewModel> rows, string destFolder) {
+  private async Task MoveRowsAsync(
+    IReadOnlyList<MessageRowViewModel> rows,
+    string destFolder,
+    string? destMailboxId = null) {
     if (rows.Count == 0)
       return;
     foreach (var group in rows.GroupBy(row => MailMessageKey.Of(row.MailboxId, row.Header.Folder, 0))) {
@@ -5117,6 +5543,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         destFolder,
         fromFolder: group.Key.Folder,
         rows: groupRows,
+        destMailboxId: destMailboxId,
         sourceMailboxId: group.Key.MailboxId);
     }
   }
@@ -5137,7 +5564,11 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     var source = fromFolder ?? SelectedFolder?.FullName;
     if (string.IsNullOrWhiteSpace(source))
       return;
-    await RunAsync(Copy.Moving, async token => {
+    // Snapshot before awaits - drop may highlight another tree node.
+    var viewMailboxId = SelectedMailbox?.Id;
+    var viewFolder = SelectedFolder?.FullName;
+    var viewAll = IsAllEmailsFolder(SelectedFolder);
+    await RunMailMutationAsync(Copy.Moving, async token => {
       var sourceSession = await EnsureMailboxReadyAsync(sourceBox, token);
       var destSession = destBox.Id.Equals(sourceBox.Id, StringComparison.OrdinalIgnoreCase)
         ? sourceSession
@@ -5147,40 +5578,50 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
         dest = InboxOf(destBox)?.FullName ?? "";
       if (string.IsNullOrWhiteSpace(dest)
           || destSession is not { IsConnected: true, SupportsFolders: true }) {
-        Status = Copy.CannotMoveSystemFolder;
+        await UiAsync(() => Status = Copy.CannotMoveSystemFolder).ConfigureAwait(false);
         return;
       }
 
       if (sourceBox.Id.Equals(destBox.Id, StringComparison.OrdinalIgnoreCase)
           && source.Equals(dest, StringComparison.OrdinalIgnoreCase)) {
-        Status = Copy.AlreadyInFolder;
+        await UiAsync(() => Status = Copy.AlreadyInFolder).ConfigureAwait(false);
         return;
       }
 
       if (sourceBox.Id.Equals(destBox.Id, StringComparison.OrdinalIgnoreCase)) {
         if (sourceSession is not { IsConnected: true, SupportsFolders: true }) {
-          Status = Copy.CannotMoveSystemFolder;
+          await UiAsync(() => Status = Copy.CannotMoveSystemFolder).ConfigureAwait(false);
           return;
         }
 
         NoteUiMailChange();
         var result = await sourceSession.MoveMessagesAsync(source, ids, dest, token);
         if (!result.IsSuccess) {
-          Status = string.Join(" ", result.Messages);
+          await UiAsync(() => Status = string.Join(" ", result.Messages)).ConfigureAwait(false);
           return;
         }
 
-        ApplyFolderMoveCounts(sourceBox, destBox, source, dest, ids.Count, rows);
-        DropArchived(sourceBox.Id, source, ids.ToList());
-        RemoveDroppedRows(sourceBox.Id, source, ids);
-        if (SelectedMailbox?.Id == destBox.Id && SelectedFolder is not null)
-          await LoadMessagesAsync(SelectedFolder.FullName, token);
-        Status = string.Format(Copy.MovedMessages, ids.Count);
+        // Keep archive rows (and spam marks / embeddings) under the destination folder.
+        _archive.RelocateUids(sourceBox.Id, source, dest, ids.ToList());
+        await UiAsync(() => {
+          ApplyFolderMoveCounts(sourceBox, destBox, source, dest, ids.Count, rows);
+          RemoveDroppedRows(sourceBox.Id, source, ids);
+          Status = string.Format(Copy.MovedMessages, ids.Count);
+        }).ConfigureAwait(false);
+        await RefreshViewAfterMoveAsync(
+          viewMailboxId,
+          viewFolder,
+          viewAll,
+          sourceBox,
+          source,
+          destBox,
+          dest,
+          token).ConfigureAwait(false);
         return;
       }
 
       if (sourceSession is null) {
-        Status = Copy.CannotMoveSystemFolder;
+        await UiAsync(() => Status = Copy.CannotMoveSystemFolder).ConfigureAwait(false);
         return;
       }
 
@@ -5194,19 +5635,55 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       }
 
       if (copied.Count == 0) {
-        Status = string.Format(Copy.MovedMessages, 0);
+        await UiAsync(() => Status = string.Format(Copy.MovedMessages, 0)).ConfigureAwait(false);
         return;
       }
 
-      ApplyFolderMoveCounts(sourceBox, destBox, source, dest, copied.Count, rows);
-      RemoveDroppedRows(sourceBox.Id, source, copied);
+      await UiAsync(() => {
+        ApplyFolderMoveCounts(sourceBox, destBox, source, dest, copied.Count, rows);
+        RemoveDroppedRows(sourceBox.Id, source, copied);
+        Status = string.Format(Copy.MovedMessages, copied.Count);
+      }).ConfigureAwait(false);
       await LoadFoldersAsync(destBox, destSession, token);
-      if (SelectedMailbox?.Id == destBox.Id && SelectedFolder is not null)
-        await LoadMessagesAsync(SelectedFolder.FullName, token);
-      else if (SelectedMailbox?.Id == sourceBox.Id && SelectedFolder is not null)
-        await LoadMessagesAsync(SelectedFolder.FullName, token);
-      Status = string.Format(Copy.MovedMessages, copied.Count);
+      await RefreshViewAfterMoveAsync(
+        viewMailboxId,
+        viewFolder,
+        viewAll,
+        sourceBox,
+        source,
+        destBox,
+        dest,
+        token).ConfigureAwait(false);
     });
+  }
+
+  private async Task RefreshViewAfterMoveAsync(
+    string? viewMailboxId,
+    string? viewFolder,
+    bool viewAll,
+    MailboxAccount sourceBox,
+    string sourceFolder,
+    MailboxAccount destBox,
+    string destFolder,
+    CancellationToken token) {
+    if (viewAll) {
+      await ShowAllEmailsArchiveAsync(token).ConfigureAwait(false);
+      return;
+    }
+
+    if (string.IsNullOrWhiteSpace(viewMailboxId) || string.IsNullOrWhiteSpace(viewFolder))
+      return;
+
+    var openAffected =
+      (viewMailboxId.Equals(sourceBox.Id, StringComparison.OrdinalIgnoreCase)
+        && viewFolder.Equals(sourceFolder, StringComparison.OrdinalIgnoreCase))
+      || (viewMailboxId.Equals(destBox.Id, StringComparison.OrdinalIgnoreCase)
+        && viewFolder.Equals(destFolder, StringComparison.OrdinalIgnoreCase));
+    if (!openAffected)
+      return;
+
+    // OpenFolderSession owns list paint; mutation success only asks for a reload.
+    await UiAsync(ReloadOpenFolderViaWorkspace).ConfigureAwait(false);
   }
 
   private async Task<IMailSession?> EnsureMailboxReadyAsync(MailboxAccount box, CancellationToken token) {
@@ -5269,6 +5746,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     string? openFolder,
     CancellationToken token,
     MailboxAccount? destBox = null) {
+    _ = token;
     if (SelectedMailbox?.Id != source.Id)
       return;
     if (string.IsNullOrWhiteSpace(openFolder) || !MailFolderPath.IsSelfOrUnder(openFolder, from))
@@ -5282,9 +5760,8 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
           f.FullName.Equals(to, StringComparison.OrdinalIgnoreCase));
     }
 
-    SelectedFolder = next ?? InboxOf(source) ?? FoldersFor(source).FirstOrDefault();
-    if (SelectedFolder is not null)
-      await LoadMessagesAsync(SelectedFolder.FullName, token);
+    var pick = next ?? InboxOf(source) ?? FoldersFor(source).FirstOrDefault();
+    await UiAsync(() => SelectedFolder = pick).ConfigureAwait(false);
   }
 
   private async Task RemoveCopiedUidsAsync(
@@ -5311,6 +5788,20 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   private void RemoveDroppedRows(string mailboxId, string folder, IReadOnlyList<uint> ids) {
     var keys = ids.Select(id => MailMessageKey.Of(mailboxId, folder, id));
     var rows = MailMessageList.Resolve(keys, VisibleMessages.Concat(Messages), row => row.Key);
+    if (rows.Count == 0) {
+      var idSet = ids.ToHashSet();
+      rows = VisibleMessages
+        .Concat(Messages)
+        .Where(row =>
+          idSet.Contains(row.Header.Id)
+          && row.MailboxId.Equals(mailboxId, StringComparison.OrdinalIgnoreCase)
+          && (string.IsNullOrWhiteSpace(folder)
+              || row.Header.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)))
+        .GroupBy(row => row.Key)
+        .Select(group => group.First())
+        .ToList();
+    }
+
     if (rows.Count > 0)
       RemoveRows(rows);
   }
@@ -5439,13 +5930,49 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     RefreshFolderStats();
   }
 
-  private void ApplyOpenedFolderCounts() {
+  private void ApplyOpenedFolderCounts(bool confirmEmpty = false) {
     if (SelectedFolder is null)
       return;
-    var unread = Messages.Count(m => !m.Header.IsSeen);
-    SelectedFolder.Total = Messages.Count;
-    SelectedFolder.Unread = unread;
 
+    // All Emails is a synthetic list; painted rows are the authority.
+    if (IsAllEmailsFolder(SelectedFolder)) {
+      SelectedFolder.Total = Messages.Count;
+      SelectedFolder.Unread = Messages.Count(m => !m.Header.IsSeen);
+      NotifyFolderCounts();
+      return;
+    }
+
+    var archiveTotal = 0;
+    var archiveUnread = 0;
+    if (SelectedMailbox is not null
+        && !string.IsNullOrWhiteSpace(SelectedFolder.FullName)) {
+      var counts = _archive.FolderCounts(SelectedMailbox.Id, SelectedFolder.FullName);
+      archiveTotal = counts.Total;
+      archiveUnread = counts.Unread;
+    }
+
+    var paintedUnread = Messages.Count(m => !m.Header.IsSeen);
+    if (!MailFolderStats.TryResolveOpenedCounts(
+          archiveTotal,
+          archiveUnread,
+          Messages.Count,
+          paintedUnread,
+          confirmEmpty,
+          out var total,
+          out var unread)) {
+      // Mid-open empty paint: keep IMAP STATUS until open/sync finishes.
+      return;
+    }
+
+    if (confirmEmpty
+        && total == 0
+        && unread == 0
+        && SelectedMailbox is not null
+        && !string.IsNullOrWhiteSpace(SelectedFolder.FullName))
+      _catalogFolders.Add(CatalogKey(SelectedMailbox.Id, SelectedFolder.FullName));
+
+    SelectedFolder.Total = total;
+    SelectedFolder.Unread = unread;
     NotifyFolderCounts();
   }
 
@@ -5543,13 +6070,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       return;
     }
 
-    _work?.Cancel();
-    _folderLoad?.Cancel();
-    _folderLoad?.Dispose();
-    var cts = new CancellationTokenSource();
-    _folderLoad = cts;
-    Status = Copy.OpeningFolder;
-    _ = OpenFolderAsync(folder, cts.Token);
+    CancelAndDrop(ref _folderLoad);
+    OpenFolderViaWorkspace(SelectedMailbox, folder);
+    // Remote folders paint from archive only; wake Api sync so STATUS-unread
+    // folders that are still empty locally get fetched without a restart.
+    if (SelectedMailbox is { IsLocalStore: false } && ApiClient() is { } api)
+      _ = api.WakeSyncAsync();
   }
 
   private void KickAllEmailsLoad() {
@@ -5560,24 +6086,12 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
       return;
     }
 
-    _work?.Cancel();
-    _folderLoad?.Cancel();
-    _folderLoad?.Dispose();
+    ClearOpenFolderSession();
+    CancelAndDrop(ref _folderLoad);
     var cts = new CancellationTokenSource();
     _folderLoad = cts;
     Status = Copy.OpeningFolder;
     _ = OpenAllEmailsAsync(cts.Token);
-  }
-
-  private async Task OpenFolderAsync(string folder, CancellationToken token) {
-    try {
-      await LoadMessagesAsync(folder, token).ConfigureAwait(false);
-    }
-    catch (OperationCanceledException) {
-    }
-    catch (Exception ex) when (!token.IsCancellationRequested) {
-      ReportFolderFailure(ex);
-    }
   }
 
   private async Task OpenAllEmailsAsync(CancellationToken token) {
@@ -5606,7 +6120,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
 
       await UiAsync(() => {
         if (IsAllEmailsFolder(SelectedFolder))
-          Status = ArchiveFiles.Hint();
+          Status = "";
       }).ConfigureAwait(false);
     }
     catch (OperationCanceledException) {
@@ -5747,9 +6261,9 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
   }
 
   private async Task RunAsync(string busy, Func<CancellationToken, Task> work) {
-    _work?.Cancel();
-    _work?.Dispose();
-    _work = new CancellationTokenSource();
+    CancelAndDrop(ref _work);
+    var cts = new CancellationTokenSource();
+    _work = cts;
     IsBusy = true;
     ConnectCommand.NotifyCanExecuteChanged();
     GetMessagesCommand.NotifyCanExecuteChanged();
@@ -5758,7 +6272,7 @@ public partial class MainViewModel : ObservableObject, IAsyncDisposable {
     NotifyMessageCommands();
     Status = busy;
     try {
-      await work(_work.Token);
+      await work(cts.Token);
     }
     catch (OperationCanceledException) {
       Status = Copy.Cancelled;

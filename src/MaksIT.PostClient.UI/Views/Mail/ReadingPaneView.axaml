@@ -6,15 +6,23 @@
              x:Name="Root"
              x:DataType="vm:MainViewModel"
              MinWidth="280"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Stretch"
+             ClipToBounds="True"
              layout:LayoutMemento.PaneRole="Reading">
-  <DockPanel>
-    <TextBlock DockPanel.Dock="Top"
-               Text="{Binding Copy.SelectMessage}"
+  <!-- Grid Auto,* (not DockPanel fill): fill children can measure infinite height
+       and grow past the window so the body never scrolls. -->
+  <Grid ClipToBounds="True"
+        HorizontalAlignment="Stretch"
+        VerticalAlignment="Stretch">
+    <TextBlock Text="{Binding Copy.SelectMessage}"
                Classes="hint"
                Margin="16"
                IsVisible="{Binding !HasReading}" />
-    <DockPanel IsVisible="{Binding HasReading}">
-      <Border DockPanel.Dock="Top" Classes="message-header">
+    <Grid RowDefinitions="Auto,*"
+          ClipToBounds="True"
+          IsVisible="{Binding HasReading}">
+      <Border Grid.Row="0" Classes="message-header">
         <StackPanel Spacing="6">
           <TextBlock Text="{Binding ReadingEnvelope}"
                      Classes="hint"
@@ -126,14 +134,25 @@
                   IsVisible="{Binding HasReadingFiles}" />
         </StackPanel>
       </Border>
-      <Grid>
-        <Grid x:Name="ReadingHtmlHost" Background="White" IsVisible="{Binding ShowHtmlBody}" />
+      <Grid Grid.Row="1"
+            x:Name="ReadingBodyHost"
+            ClipToBounds="True"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch">
+        <Grid x:Name="ReadingHtmlHost"
+              Background="White"
+              ClipToBounds="True"
+              HorizontalAlignment="Stretch"
+              VerticalAlignment="Stretch"
+              IsVisible="{Binding ShowHtmlBody}" />
         <TextBox Classes="reading-text"
                  IsVisible="{Binding ShowTextBody}"
                  Text="{Binding ReadingBody, Mode=OneWay}"
                  IsReadOnly="True"
                  AcceptsReturn="True"
                  TextWrapping="Wrap"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"
                  FontFamily="Segoe UI, Ubuntu, sans-serif" />
         <TextBox Classes="reading-text reading-source"
                  IsVisible="{Binding ShowSourceBody}"
@@ -149,8 +168,10 @@
                  IsReadOnly="True"
                  AcceptsReturn="True"
                  TextWrapping="Wrap"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"
                  FontFamily="Segoe UI, Ubuntu, sans-serif" />
       </Grid>
-    </DockPanel>
-  </DockPanel>
+    </Grid>
+  </Grid>
 </UserControl>

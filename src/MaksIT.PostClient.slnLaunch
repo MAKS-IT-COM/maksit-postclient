@@ -1,0 +1,15 @@
+[
+  {
+    "Name": "UI + Host",
+    "Projects": [
+      {
+        "Path": "MaksIT.PostClient\\MaksIT.PostClient.csproj",
+        "Action": "Start"
+      },
+      {
+        "Path": "MaksIT.PostClient.UI\\MaksIT.PostClient.UI.csproj",
+        "Action": "Start"
+      }
+    ]
+  }
+]

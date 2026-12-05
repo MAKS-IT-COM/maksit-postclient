@@ -87,7 +87,9 @@ public sealed class ChoiceRow {
 public sealed partial class FolderRowViewModel : ObservableObject {
   public required string FullName { get; init; }
 
-  public char Delimiter { get; init; }
+  public char Delimiter { get; set; }
+
+  public bool CanCreateChildren { get; set; } = true;
 
   [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(Line))]
@@ -120,7 +122,7 @@ public sealed partial class FolderNodeViewModel : ObservableObject {
 
   public bool IsAllEmails { get; init; }
 
-  public MailboxAccount? Mailbox { get; init; }
+  public MailboxAccount? Mailbox { get; set; }
 
   public FolderRowViewModel? Folder { get; init; }
 
@@ -136,16 +138,28 @@ public sealed partial class FolderNodeViewModel : ObservableObject {
         ? Mailbox?.Label ?? UiLocale.Copy.Mailbox
         : Folder?.Name ?? "";
 
-  public string Tip =>
-    IsAllEmails
-      ? UiLocale.Copy.AllInboxesHint
-      : QuotaTip;
+  // null = no ToolTip (empty string still pops an empty balloon in Avalonia).
+  public string? Tip {
+    get {
+      if (IsAllEmails)
+        return UiLocale.Copy.AllInboxesHint;
+      if (IsAccount && Mailbox?.NeedsReauth == true) {
+        var reauth = UiLocale.Copy.MailboxNeedsReauthTip;
+        return string.IsNullOrWhiteSpace(QuotaTip) ? reauth : reauth + " - " + QuotaTip;
+      }
+
+      return string.IsNullOrWhiteSpace(QuotaTip) ? null : QuotaTip;
+    }
+  }
+
+  public bool NeedsReauthBadge =>
+    IsAccount && Mailbox?.NeedsReauth == true;
 
   public string Glyph =>
     IsAllEmails
       ? "📥"
       : IsAccount
-        ? "✉"
+        ? NeedsReauthBadge ? "⚠" : "✉"
         : MailFolderRole.Glyph(Folder?.Name, Folder?.FullName);
 
   public int Unread =>
@@ -199,6 +213,8 @@ public sealed partial class FolderNodeViewModel : ObservableObject {
   public void NotifyCounts() {
     OnPropertyChanged(nameof(Title));
     OnPropertyChanged(nameof(Tip));
+    OnPropertyChanged(nameof(Glyph));
+    OnPropertyChanged(nameof(NeedsReauthBadge));
     OnPropertyChanged(nameof(Unread));
     OnPropertyChanged(nameof(UnreadLabel));
     OnPropertyChanged(nameof(HasUnread));
@@ -212,6 +228,7 @@ public sealed partial class FolderNodeViewModel : ObservableObject {
     OnPropertyChanged(nameof(ShowQuota));
     OnPropertyChanged(nameof(QuotaPercent));
     OnPropertyChanged(nameof(QuotaTip));
+    OnPropertyChanged(nameof(Tip));
   }
 
   public static FolderNodeViewModel AllEmails(FolderRowViewModel folder) =>

@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Data;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using MaksIT.PostClient.UI.Layout;
 using MaksIT.PostClient.UI.ViewModels;
 
 
@@ -18,7 +20,20 @@ public partial class ReadingPaneView : UserControl {
     InitializeComponent();
     DataContextChanged += (_, _) => Hook(DataContext as MainViewModel);
     Loaded += (_, _) => LoadReadingHtml();
+    SizeChanged += (_, _) => RemeasureReadingWeb();
     Hook(DataContext as MainViewModel);
+  }
+
+  protected override Size MeasureOverride(Size availableSize) {
+    // Height ceiling only — width must stay the grid column size.
+    var limit = MailLayoutClamp.CapHeight(availableSize, this);
+    var measured = base.MeasureOverride(limit);
+    var width = double.IsInfinity(availableSize.Width) ? measured.Width : availableSize.Width;
+    var height = double.IsInfinity(availableSize.Height) || availableSize.Height <= 0
+      ? limit.Height
+      : Math.Min(availableSize.Height, limit.Height);
+
+    return new Size(width, height);
   }
 
   private void Hook(MainViewModel? model) {
@@ -53,7 +68,10 @@ public partial class ReadingPaneView : UserControl {
       return false;
 
     try {
-      var web = new NativeWebView();
+      var web = new NativeWebView {
+        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch
+      };
       web.EnvironmentRequested += (_, args) => WebViewSetup.Apply(args);
       web.NavigationStarted += WebViewSetup.OpenExternalLink;
       web.Bind(IsVisibleProperty, new Binding(nameof(MainViewModel.ShowHtmlBody)));
@@ -83,10 +101,21 @@ public partial class ReadingPaneView : UserControl {
 
     try {
       WebViewSetup.NavigateHtml(_readingWeb, html);
+      RemeasureReadingWeb();
     }
     catch {
       vm.DisableHtmlEngine();
     }
+  }
+
+  private void RemeasureReadingWeb() {
+    if (_readingWeb is null)
+      return;
+
+    ReadingHtmlHost.InvalidateMeasure();
+    ReadingHtmlHost.InvalidateArrange();
+    _readingWeb.InvalidateMeasure();
+    _readingWeb.InvalidateArrange();
   }
 
   private void OnViewFatturaPa(object? sender, RoutedEventArgs e) {

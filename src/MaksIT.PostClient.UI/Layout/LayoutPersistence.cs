@@ -8,7 +8,7 @@ namespace MaksIT.PostClient.UI.Layout;
 
 internal sealed class LayoutPersistence {
   private readonly Window _window;
-  private readonly ConfigurationFileService _configuration;
+  private readonly AppConfigurationService _configuration;
   private readonly DispatcherTimer _saveTimer;
   private readonly List<ILayoutOriginator> _originators = [];
   private int _applyDepth;
@@ -16,11 +16,11 @@ internal sealed class LayoutPersistence {
   private bool _applied;
   private string? _lastSaved;
 
-  internal ConfigurationFileService Configuration => _configuration;
+  internal AppConfigurationService Configuration => _configuration;
 
   internal Func<LayoutSettings> Layout => () => _configuration.Current.Layout;
 
-  public LayoutPersistence(Window window, ConfigurationFileService configuration) {
+  public LayoutPersistence(Window window, AppConfigurationService configuration) {
     _window = window;
     _configuration = configuration;
     _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };

@@ -3,85 +3,130 @@
              xmlns:layout="using:MaksIT.PostClient.UI.Layout"
              xmlns:vm="using:MaksIT.PostClient.UI.ViewModels"
              x:Class="MaksIT.PostClient.UI.Views.Mail.FolderPaneView"
-             x:DataType="vm:MainViewModel"
+             x:Name="Root"
+             x:DataType="vm:FolderPaneViewModel"
+             HorizontalAlignment="Stretch"
+             VerticalAlignment="Stretch"
+             ClipToBounds="True"
              layout:LayoutMemento.PaneRole="Folder">
   <layout:LayoutMemento.Band>
     <layout:LayoutBand Slot="FolderWidth" Min="160" Max="900" Fallback="248" />
   </layout:LayoutMemento.Band>
-  <DockPanel Background="#121416">
-    <TextBlock DockPanel.Dock="Top" Text="{Binding Copy.Folders}" Classes="kicker" Margin="12,10,12,6" />
-    <TreeView x:Name="FolderTree"
-              ItemsSource="{Binding FolderTree}"
-              SelectionMode="Multiple"
-              SelectionChanged="OnSelectionChanged"
-              ContextRequested="OnContextRequested"
-              DragDrop.AllowDrop="True"
-              DragDrop.DragOver="OnDragOver"
-              DragDrop.Drop="OnDrop"
-              layout:LayoutMemento.PersistFolders="True"
-              Margin="4,0,4,8">
-      <TreeView.ContextFlyout>
-        <MenuFlyout>
-          <MenuItem Header="{Binding Copy.NewFolder}"
-                    Command="{Binding CreateFolderCommand}"
-                    IsVisible="{Binding ShowFolderContext}" />
-          <MenuItem Header="{Binding EmptyFolderLabel}"
-                    Command="{Binding EmptyFolderCommand}"
-                    IsVisible="{Binding ShowFolderContext}" />
-          <MenuItem Header="{Binding Copy.MarkFolderRead}"
-                    Command="{Binding MarkFolderReadCommand}"
-                    IsVisible="{Binding ShowFolderContext}" />
-          <MenuItem Header="{Binding Copy.MarkFolderUnread}"
-                    Command="{Binding MarkFolderUnreadCommand}"
-                    IsVisible="{Binding ShowFolderContext}" />
-          <Separator IsVisible="{Binding ShowFolderContext}" />
-          <MenuItem Header="{Binding Copy.DeleteFolder}"
-                    Command="{Binding DeleteCustomFolderCommand}"
-                    IsVisible="{Binding ShowFolderContext}" />
-          <MenuItem Header="{Binding Copy.DetachStore}"
-                    Command="{Binding DetachPstCommand}"
-                    IsVisible="{Binding ShowDetachPst}" />
-          <MenuItem Header="{Binding Copy.MoveStore}"
-                    Command="{Binding MoveStoreCommand}"
-                    IsVisible="{Binding ShowDetachPst}" />
-        </MenuFlyout>
-      </TreeView.ContextFlyout>
-      <TreeView.ItemTemplate>
-        <TreeDataTemplate ItemsSource="{Binding Children}">
-          <DockPanel LastChildFill="True" Margin="0,1" HorizontalAlignment="Stretch">
-            <TextBlock DockPanel.Dock="Right"
-                       Width="44"
-                       Text="{Binding RetentionLabel}"
-                       Classes="hint folder-meta"
-                       TextAlignment="Right"
-                       VerticalAlignment="Center"
-                       Margin="0,0,4,0" />
-            <TextBlock DockPanel.Dock="Right"
-                       Width="40"
-                       Text="{Binding UnreadLabel}"
-                       Classes="unread-count folder-meta"
-                       TextAlignment="Right"
-                       VerticalAlignment="Center"
-                       Margin="8,0,4,0" />
-            <TextBlock Text="{Binding Glyph}"
-                       Width="20"
-                       FontSize="12"
-                       VerticalAlignment="Center"
-                       DockPanel.Dock="Left" />
-            <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,4,0">
-              <TextBlock Text="{Binding Title}"
-                         FontWeight="{Binding Weight}"
-                         TextTrimming="CharacterEllipsis"
-                         ToolTip.Tip="{Binding Tip}" />
-              <ProgressBar Height="3"
-                           Minimum="0"
-                           Maximum="100"
-                           Value="{Binding QuotaPercent}"
-                           IsVisible="{Binding ShowQuota}" />
-            </StackPanel>
-          </DockPanel>
-        </TreeDataTemplate>
-      </TreeView.ItemTemplate>
-    </TreeView>
-  </DockPanel>
+  <!-- Auto,* (not DockPanel fill): fill children can measure infinite height. -->
+  <Grid Background="#121416"
+        RowDefinitions="Auto,*"
+        ClipToBounds="True"
+        HorizontalAlignment="Stretch"
+        VerticalAlignment="Stretch">
+    <TextBlock Grid.Row="0"
+               x:Name="FoldersHeader"
+               Text="{Binding Copy.Folders}"
+               Classes="kicker"
+               Margin="12,10,12,6" />
+    <Border Grid.Row="1"
+            x:Name="FolderTreeHost"
+            ClipToBounds="True"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Stretch">
+      <ScrollViewer x:Name="FolderTreeScroll"
+                    HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Visible"
+                    AllowAutoHide="False"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Stretch"
+                    Margin="4,0,4,8">
+        <TreeView x:Name="FolderTree"
+                  ItemsSource="{Binding FolderTree}"
+                  SelectionMode="Multiple"
+                  SelectionChanged="OnSelectionChanged"
+                  ContextRequested="OnContextRequested"
+                  DragDrop.AllowDrop="True"
+                  DragDrop.DragOver="OnDragOver"
+                  DragDrop.Drop="OnDrop"
+                  HorizontalAlignment="Stretch"
+                  VerticalAlignment="Top"
+                  layout:LayoutMemento.PersistFolders="True">
+          <!-- Drop inner ScrollViewer so the outer pane ScrollViewer gets real content height. -->
+          <TreeView.Template>
+            <ControlTemplate>
+              <Border Background="{TemplateBinding Background}"
+                      BorderBrush="{TemplateBinding BorderBrush}"
+                      BorderThickness="{TemplateBinding BorderThickness}"
+                      CornerRadius="{TemplateBinding CornerRadius}"
+                      Padding="{TemplateBinding Padding}">
+                <ItemsPresenter Name="PART_ItemsPresenter"
+                                ItemsPanel="{TemplateBinding ItemsPanel}" />
+              </Border>
+            </ControlTemplate>
+          </TreeView.Template>
+          <TreeView.ContextFlyout>
+            <MenuFlyout>
+              <MenuItem Header="{Binding Copy.NewFolder}"
+                        Command="{Binding CreateFolderCommand}"
+                        IsVisible="{Binding ShowNewFolder}" />
+              <MenuItem Header="{Binding EmptyFolderLabel}"
+                        Command="{Binding EmptyFolderCommand}"
+                        IsVisible="{Binding ShowFolderContext}" />
+              <MenuItem Header="{Binding Copy.MarkFolderRead}"
+                        Command="{Binding MarkFolderReadCommand}"
+                        IsVisible="{Binding ShowFolderContext}" />
+              <MenuItem Header="{Binding Copy.MarkFolderUnread}"
+                        Command="{Binding MarkFolderUnreadCommand}"
+                        IsVisible="{Binding ShowFolderContext}" />
+              <Separator IsVisible="{Binding ShowFolderContext}" />
+              <MenuItem Header="{Binding Copy.DeleteFolder}"
+                        Command="{Binding DeleteCustomFolderCommand}"
+                        IsVisible="{Binding ShowFolderContext}" />
+              <MenuItem Header="{Binding Copy.DetachStore}"
+                        Command="{Binding DetachPstCommand}"
+                        IsVisible="{Binding ShowDetachPst}" />
+              <MenuItem Header="{Binding Copy.MoveStore}"
+                        Command="{Binding MoveStoreCommand}"
+                        IsVisible="{Binding ShowDetachPst}" />
+            </MenuFlyout>
+          </TreeView.ContextFlyout>
+          <TreeView.ItemTemplate>
+            <TreeDataTemplate ItemsSource="{Binding Children}">
+              <DockPanel LastChildFill="True" Margin="0,1" HorizontalAlignment="Stretch">
+                <TextBlock DockPanel.Dock="Right"
+                           Width="44"
+                           Text="{Binding RetentionLabel}"
+                           Classes="hint folder-meta"
+                           TextAlignment="Right"
+                           VerticalAlignment="Center"
+                           Margin="0,0,4,0" />
+                <TextBlock DockPanel.Dock="Right"
+                           Width="40"
+                           Text="{Binding UnreadLabel}"
+                           Classes="unread-count folder-meta"
+                           TextAlignment="Right"
+                           VerticalAlignment="Center"
+                           Margin="8,0,4,0" />
+                <TextBlock Text="{Binding Glyph}"
+                           Width="20"
+                           FontSize="12"
+                           VerticalAlignment="Center"
+                           DockPanel.Dock="Left"
+                           Classes.reauth="{Binding NeedsReauthBadge}"
+                           ToolTip.Tip="{Binding Tip}" />
+                <StackPanel Spacing="2" VerticalAlignment="Center" Margin="0,0,4,0">
+                  <TextBlock Text="{Binding Title}"
+                             FontWeight="{Binding Weight}"
+                             TextTrimming="CharacterEllipsis"
+                             ToolTip.Tip="{Binding Tip}" />
+                  <!-- MinWidth 0: default ProgressBar MinWidth blows the account row. -->
+                  <ProgressBar Classes="folder-quota"
+                               Minimum="0"
+                               Maximum="100"
+                               Value="{Binding QuotaPercent}"
+                               IsVisible="{Binding ShowQuota}"
+                               ToolTip.Tip="{Binding QuotaTip}" />
+                </StackPanel>
+              </DockPanel>
+            </TreeDataTemplate>
+          </TreeView.ItemTemplate>
+        </TreeView>
+      </ScrollViewer>
+    </Border>
+  </Grid>
 </UserControl>

@@ -6,9 +6,8 @@ namespace MaksIT.PostClient.Shared.Archive;
 
 
 /// <summary>
-/// Moves one mailbox between the user profile and the shared folder when Shared toggles.
-/// Shared=true publishes under ProgramData; Shared=false keeps mail under the user profile.
-/// Mailbox password and OAuth tokens move with the share flag via SharedSecretStore.
+/// Publishes server mailboxes under the machine shared folder (Api / multi-user store).
+/// Place(shared: false) remains for rare withdraw paths; new enrollments always share.
 /// </summary>
 public static class SharedMailboxStore {
   private static readonly JsonSerializerOptions Json = new() {
@@ -22,7 +21,7 @@ public static class SharedMailboxStore {
     foreach (var shared in List()) {
       if (configuration.FindMailbox(shared.Id) is not null)
         continue;
-      if (!shared.Shared)
+      if (!shared.Shared || shared.IsLocalStore)
         continue;
       configuration.Mailboxes.Add(shared);
       added = true;

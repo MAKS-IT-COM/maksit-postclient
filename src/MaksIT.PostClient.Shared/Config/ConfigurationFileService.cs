@@ -55,6 +55,23 @@ public sealed class ConfigurationFileService {
     _current = configuration;
   }
 
+  /// <summary>
+  /// Reloads from disk, patches one mailbox, and saves.
+  /// Use this instead of saving a long-lived configuration snapshot so concurrent
+  /// UI edits to Rules / Retention / Semantic are not overwritten.
+  /// </summary>
+  public MailboxAccount? UpdateMailbox(string mailboxId, Action<MailboxAccount> patch) {
+    ArgumentException.ThrowIfNullOrWhiteSpace(mailboxId);
+    ArgumentNullException.ThrowIfNull(patch);
+    var configuration = Reload();
+    var box = configuration.FindMailbox(mailboxId);
+    if (box is null)
+      return null;
+    patch(box);
+    Save(configuration);
+    return box;
+  }
+
   private Configuration LoadFromDisk() {
     var path = File.Exists(FilePath) ? FilePath : _seedPath;
     if (path is null || !File.Exists(path))

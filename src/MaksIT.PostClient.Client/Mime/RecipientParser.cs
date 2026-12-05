@@ -1,22 +1,8 @@
 using MimeKit;
+using MaksIT.PostClient.Contracts.Mail;
 
 
 namespace MaksIT.PostClient.Client.Mime;
-
-
-public sealed class MailRecipient {
-  public required string Address { get; init; }
-
-  public string Name { get; init; } = "";
-
-  public bool IsValid { get; init; } = true;
-
-  public string Display =>
-    string.IsNullOrWhiteSpace(Name) ? Address : Name.Trim();
-
-  public string Tooltip =>
-    string.IsNullOrWhiteSpace(Name) ? Address : $"{Name.Trim()} <{Address}>";
-}
 
 
 public static class RecipientParser {

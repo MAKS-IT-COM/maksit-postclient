@@ -18,31 +18,60 @@ internal sealed class WindowLayoutOriginator : ILayoutOriginator {
   public bool DeferSave => false;
 
   public void Attach(Action changed) {
-    _window.Resized += (_, _) => changed();
+    _window.Resized += (_, _) => {
+      InvalidateContent();
+      changed();
+    };
     _window.PositionChanged += (_, _) => changed();
     _window.PropertyChanged += (_, e) => {
-      if (e.Property.Name == nameof(Window.WindowState))
-        changed();
+      if (e.Property != Window.WindowStateProperty)
+        return;
+
+      InvalidateContent();
+      changed();
     };
   }
 
   public void Apply(LayoutSettings layout) {
-    _window.Width = LayoutRange.Clamp(
+    var width = LayoutRange.Clamp(
       layout.WindowWidth,
       _window.MinWidth,
       10000,
       LayoutSettings.DefaultWindowWidth);
-    _window.Height = LayoutRange.Clamp(
+    var height = LayoutRange.Clamp(
       layout.WindowHeight,
       _window.MinHeight,
       10000,
       LayoutSettings.DefaultWindowHeight);
 
-    if (layout.WindowX is int x && layout.WindowY is int y && IsOnScreen(x, y))
-      _window.Position = new PixelPoint(x, y);
+    if (!Enum.TryParse<WindowState>(layout.WindowState, true, out var state) || state == WindowState.Minimized)
+      state = WindowState.Normal;
 
-    if (Enum.TryParse<WindowState>(layout.WindowState, true, out var state) && state != WindowState.Minimized)
-      _window.WindowState = state;
+    if (state == WindowState.Normal) {
+      _window.Width = width;
+      _window.Height = height;
+
+      if (layout.WindowX is int x && layout.WindowY is int y && IsOnScreen(x, y))
+        _window.Position = new PixelPoint(x, y);
+
+      _window.WindowState = WindowState.Normal;
+
+      return;
+    }
+
+    // Restore bounds first while Normal so maximize uses them as the restore size,
+    // without leaving Width/Height as the only arranged client size.
+    if (_window.WindowState != WindowState.Normal)
+      _window.WindowState = WindowState.Normal;
+
+    _window.Width = width;
+    _window.Height = height;
+
+    if (layout.WindowX is int mx && layout.WindowY is int my && IsOnScreen(mx, my))
+      _window.Position = new PixelPoint(mx, my);
+
+    _window.WindowState = state;
+    InvalidateContent();
   }
 
   public void Capture(LayoutSettings layout) {
@@ -56,6 +85,14 @@ internal sealed class WindowLayoutOriginator : ILayoutOriginator {
     layout.WindowState = _window.WindowState == WindowState.Minimized
       ? WindowState.Normal.ToString()
       : _window.WindowState.ToString();
+  }
+
+  private void InvalidateContent() {
+    if (_window.Content is not Control content)
+      return;
+
+    content.InvalidateMeasure();
+    content.InvalidateArrange();
   }
 
   private bool IsOnScreen(int x, int y) {
@@ -128,8 +165,12 @@ internal sealed class GridBandOriginator : ILayoutOriginator {
     new(grid, index, column: false, min, max, fallback, read, write, prefer: null, minHostExtent);
 
   public void Attach(Action changed) {
-    if (_grid is not null)
-      _grid.LayoutUpdated += (_, _) => changed();
+    // Prefer SizeChanged over LayoutUpdated so message-list rebinds do not
+    // snapshot transient Bounds into FolderWidth.
+    if (_prefer is not null)
+      _prefer.SizeChanged += (_, _) => changed();
+    else if (_grid is not null)
+      _grid.SizeChanged += (_, _) => changed();
   }
 
   public void Apply(LayoutSettings layout) {

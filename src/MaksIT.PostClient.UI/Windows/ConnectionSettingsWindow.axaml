@@ -1,0 +1,50 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:MaksIT.PostClient.UI.ViewModels"
+        x:Class="MaksIT.PostClient.UI.Windows.ConnectionSettingsWindow"
+        x:DataType="vm:ConnectionSettingsViewModel"
+        Title="{Binding Copy.ConnectionTitle}"
+        Icon="/Assets/icon.ico"
+        Width="560"
+        Height="480"
+        MinWidth="480"
+        MinHeight="400"
+        WindowStartupLocation="CenterOwner">
+  <DockPanel Margin="16" LastChildFill="True">
+    <TextBlock DockPanel.Dock="Top"
+               Text="{Binding Copy.ConnectionHint}"
+               Classes="hint"
+               TextWrapping="Wrap"
+               Margin="0,0,0,12" />
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,12,0,0">
+      <Button Content="{Binding Copy.ConnectionCheck}" Command="{Binding CheckReachabilityCommand}" Classes="quiet" />
+      <Button Content="{Binding Copy.ConnectionDetect}" Command="{Binding DetectLocalCommand}" Classes="quiet" />
+      <Button Content="{Binding Copy.ConnectionApply}" Command="{Binding ApplyCommand}" Classes="accent" />
+      <Button Content="{Binding Copy.Close}" Classes="quiet" Click="OnCloseClick" />
+    </StackPanel>
+    <ScrollViewer>
+      <StackPanel Spacing="10">
+        <TextBlock Text="{Binding StatusText}" Classes="kicker" TextWrapping="Wrap" />
+        <Grid ColumnDefinitions="120,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="8">
+          <TextBlock Text="{Binding Copy.ConnectionPort}" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Text="{Binding PortText}" VerticalAlignment="Center" />
+          <TextBlock Grid.Row="1" Text="{Binding Copy.ConnectionBaseUrl}" VerticalAlignment="Center" />
+          <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding BaseUrlText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+          <TextBlock Grid.Row="2" Text="{Binding Copy.ConnectionThumbprint}" VerticalAlignment="Center" />
+          <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding ThumbprintText}" TextWrapping="Wrap" Classes="hint" VerticalAlignment="Center" />
+          <TextBlock Grid.Row="3" Text="{Binding Copy.ConnectionApiKey}" VerticalAlignment="Center" />
+          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding ApiKey}" PasswordChar="•" PlaceholderText="{Binding Copy.ConnectionApiKeyHint}" />
+          <TextBlock Grid.Row="4" Text="{Binding Copy.ConnectionPairingPaste}" VerticalAlignment="Top" Margin="0,4,0,0" />
+          <TextBox Grid.Row="4"
+                   Grid.Column="1"
+                   Text="{Binding PairingPaste}"
+                   AcceptsReturn="True"
+                   TextWrapping="Wrap"
+                   MinHeight="100"
+                   PlaceholderText="{Binding Copy.ConnectionPairingPasteHint}" />
+        </Grid>
+        <TextBlock Text="{Binding Message}" Classes="hint" TextWrapping="Wrap" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

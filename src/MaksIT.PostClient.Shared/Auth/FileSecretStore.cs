@@ -74,6 +74,9 @@ public sealed class FileSecretStore : ISecretStore {
   public static string OAuthClientSecretKey(string? authKind) =>
     "oauth-client-secret:" + MailAuthKind.Normalize(authKind);
 
+  /// <summary>Bearer secret for Postclient Api pairing (machine host + user client copy).</summary>
+  public const string ApiKeySecretKey = "api-key";
+
   public Dictionary<string, string> ExportPlain() {
     lock (_gate) {
       var plain = new Dictionary<string, string>(StringComparer.Ordinal);

@@ -7,6 +7,7 @@ using Avalonia.VisualTree;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Controls.ApplicationLifetimes;
+using MaksIT.PostClient.Shared.Auth;
 using MaksIT.PostClient.UI.Services;
 using MaksIT.PostClient.UI.Windows;
 using MaksIT.PostClient.UI.ViewModels;
@@ -17,14 +18,14 @@ namespace MaksIT.PostClient.UI;
 
 
 public partial class MainWindow : Window {
-  private ConfigurationFileService? _files;
+  private AppConfigurationService? _files;
   private LayoutPersistence? _layout;
   private Window? _accountWindow;
 
   public MainWindow() =>
     InitializeComponent();
 
-  public MainWindow(MainViewModel viewModel, ConfigurationFileService files, ScreenshotTourOptions? tour = null) : this() {
+  public MainWindow(MainViewModel viewModel, AppConfigurationService files, ScreenshotTourOptions? tour = null) : this() {
     DataContext = viewModel;
     _files = files;
     _layout = new LayoutPersistence(this, files);
@@ -32,7 +33,8 @@ public partial class MainWindow : Window {
     viewModel.MessageWindowRequested += OnMessageWindowRequested;
     viewModel.AccountSettingsRequested += OnAccountSettingsRequested;
     viewModel.FeaturesRequested += OnFeaturesRequested;
-    viewModel.SemanticSearchRequested += OnSemanticSearchRequested;
+    viewModel.ConnectionRequested += OnConnectionRequested;
+    viewModel.IndicesRequested += OnIndicesRequested;
     viewModel.RulesRequested += OnRulesRequested;
     viewModel.AboutRequested += OnAboutRequested;
     viewModel.LogsRequested += OnLogsRequested;
@@ -74,13 +76,19 @@ public partial class MainWindow : Window {
         return;
       }
 
-      if (_files is not null)
-        await WhatsNewWindow.ShowIfNeededAsync(this, _files);
-
       if (DataContext is MainViewModel ready) {
-        ready.StartBackgroundWork();
         ready.RestoreFolderTreeSelection();
+        // Same-machine host may have rebound; refresh stale loopback pairing first.
+        ApiClientPairing.TryRefreshStaleLoopbackPairing();
+        // Pair before connect so remote IMAP/SMTP sessions can open via Api.
+        if (!ApiClientPairing.IsPaired())
+          await OpenConnectionDialogAsync(ready, promptUnpaired: true);
+        ready.StartBackgroundWork();
       }
+
+      // Non-modal: never await / never ShowDialog - owner keeps working underneath.
+      if (_files is not null)
+        WhatsNewWindow.ShowIfNeeded(this, _files);
     };
   }
 
@@ -117,8 +125,9 @@ public partial class MainWindow : Window {
     finally {
       _accountWindow = null;
       vm.AccountSettingsOpen = false;
-      if (vm.SelectedMailbox is not null)
-        vm.ConnectCommand.Execute(null);
+      // Do not ConnectCommand here: ConnectAsync can re-open this dialog (missing
+      // credentials) and recurse until stack overflow. Save / mailbox selection
+      // already connect when appropriate.
     }
   }
 
@@ -135,7 +144,24 @@ public partial class MainWindow : Window {
     await window.ShowDialog(this);
   }
 
-  private async void OnSemanticSearchRequested() {
+  private async void OnConnectionRequested() {
+    if (DataContext is not MainViewModel vm)
+      return;
+    await OpenConnectionDialogAsync(vm, promptUnpaired: false);
+  }
+
+  private async Task OpenConnectionDialogAsync(MainViewModel vm, bool promptUnpaired) {
+    var model = new ConnectionSettingsViewModel(vm.Copy, vm.NotifyApiPaired);
+    if (promptUnpaired)
+      model.DetectLocalCommand.Execute(null);
+    var window = new ConnectionSettingsWindow {
+      DataContext = model,
+      WindowStartupLocation = WindowStartupLocation.CenterOwner
+    };
+    await window.ShowDialog(this);
+  }
+
+  private async void OnIndicesRequested() {
     if (DataContext is not MainViewModel vm || _files is null)
       return;
     var window = new SemanticSearchWindow {
@@ -144,7 +170,9 @@ public partial class MainWindow : Window {
         vm.SemanticSearch,
         vm.SpamExamples,
         vm.DeleteSpamExample,
-        vm.NotSpamExampleAsync),
+        vm.NotSpamExampleAsync,
+        vm.RunServerIndexPassAsync,
+        vm.Mailboxes),
       WindowStartupLocation = WindowStartupLocation.CenterOwner
     };
     await window.ShowDialog(this);
@@ -174,7 +202,7 @@ public partial class MainWindow : Window {
     await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.ApplicationIdle);
     if (save) {
       var result = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions {
-        Title = vm.Copy.CreateBundle,
+        Title = vm.Copy.EasyMigration,
         DefaultExtension = "postbundle",
         SuggestedFileName = "Postclient-" + DateTime.Now.ToString("yyyyMMdd") + ".postbundle",
         FileTypeChoices = [kind]
@@ -265,7 +293,8 @@ public partial class MainWindow : Window {
         _files,
         vm.Mailboxes,
         vm.FoldersForRules,
-        vm.RunRetentionAsync),
+        vm.RunRetentionAsync,
+        vm.SelectedMailbox?.Id),
       WindowStartupLocation = WindowStartupLocation.CenterOwner
     };
     await window.ShowDialog(this);

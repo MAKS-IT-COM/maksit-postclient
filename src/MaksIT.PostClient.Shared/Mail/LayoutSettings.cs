@@ -16,6 +16,7 @@ public sealed class LayoutSettings {
   public const double DefaultFolderWidth = 248;
   public const double DefaultListWidth = 360;
   public const double DefaultListHeight = 320;
+  public const double DefaultReadingWidth = 480;
 
   public double WindowWidth { get; set; } = DefaultWindowWidth;
 
@@ -32,6 +33,9 @@ public sealed class LayoutSettings {
   public double ListWidth { get; set; } = DefaultListWidth;
 
   public double ListHeight { get; set; } = DefaultListHeight;
+
+  /// <summary>Reading pane width in wide (3-column) layout. List column is * and absorbs window growth.</summary>
+  public double ReadingWidth { get; set; } = DefaultReadingWidth;
 
   public string MessageFilter { get; set; } = "";
 
@@ -78,7 +82,17 @@ public sealed class LayoutSettings {
       FolderWidth = DefaultFolderWidth;
     if (ListWidth <= 0)
       ListWidth = DefaultListWidth;
+    if (ReadingWidth <= 0)
+      ReadingWidth = DefaultReadingWidth;
+    // Corrupt / content-sized captures (e.g. 44991) blow the shell past the window.
+    var maxList = WindowHeight > MinWindowChrome
+      ? WindowHeight - MinWindowChrome
+      : DefaultWindowHeight - MinWindowChrome;
+    if (ListHeight < 120 || ListHeight > maxList || double.IsNaN(ListHeight))
+      ListHeight = DefaultListHeight;
   }
+
+  private const double MinWindowChrome = 200;
 
   public double ResolvedFolderWidth() =>
     Clamp(FolderWidth, 160, 900, DefaultFolderWidth);
@@ -86,8 +100,15 @@ public sealed class LayoutSettings {
   public double ResolvedListWidth() =>
     Clamp(ListWidth, 220, 1600, DefaultListWidth);
 
-  public double ResolvedListHeight() =>
-    Clamp(ListHeight, 120, 5000, DefaultListHeight);
+  public double ResolvedListHeight() {
+    var max = WindowHeight > MinWindowChrome
+      ? WindowHeight - MinWindowChrome
+      : 2000;
+    return Clamp(ListHeight, 120, Math.Max(120, max), DefaultListHeight);
+  }
+
+  public double ResolvedReadingWidth() =>
+    Clamp(ReadingWidth, 280, 1600, DefaultReadingWidth);
 
   public static double Clamp(double value, double min, double max, double fallback) =>
     value < min || value > max || double.IsNaN(value) ? fallback : value;

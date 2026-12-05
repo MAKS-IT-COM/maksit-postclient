@@ -1,0 +1,18 @@
+[Unit]
+Description=MaksIT Postclient Api
+After=network-online.target
+
+[Service]
+Type=notify
+User=postclient
+Group=postclient
+ExecStart=/opt/maksit/postclient/MaksIT.PostClient
+Environment=POSTCLIENT_SHARED_DIR=/var/lib/maksit/postclient
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+ProtectHome=read-only
+ReadWritePaths=/var/lib/maksit/postclient
+
+[Install]
+WantedBy=multi-user.target

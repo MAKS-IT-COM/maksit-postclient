@@ -1,16 +1,25 @@
 using Avalonia.Threading;
+using MaksIT.PostClient.Contracts.Mail;
+using MaksIT.PostClient.Contracts.Sync;
 
 
 namespace MaksIT.PostClient.UI.ViewModels;
 
 
 public partial class MainViewModel {
+  private static readonly TimeSpan ApiStatusPoll = TimeSpan.FromSeconds(8);
+
   private MailPipeline? _pipeline;
+  private DispatcherTimer? _apiStatusTimer;
+  private int _apiStatusBusy;
   private int _mailEpoch;
   private int _pipelineSlot;
   private string? _pipelineSticky;
   private readonly Dictionary<string, DateTimeOffset> _folderPollUtc = new(StringComparer.OrdinalIgnoreCase);
   private readonly Dictionary<string, DateTimeOffset> _folderFailUtc = new(StringComparer.OrdinalIgnoreCase);
+  // Last sync-status folder snapshot applied per mailbox. Status poll is not a live LIST:
+  // apply structure only when SnapshotUtc advances; never re-apply the same snap every 8s.
+  private readonly Dictionary<string, DateTimeOffset> _appliedFolderSnapshotUtc = new(StringComparer.OrdinalIgnoreCase);
   private readonly Queue<FreshRuleBatch> _freshRules = new();
   private readonly object _freshGate = new();
   private TaskCompletionSource _indexHolding = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -20,22 +29,145 @@ public partial class MainViewModel {
       return;
     _pipeline = new MailPipeline(new MailPipelineHost(this));
     _pipeline.Start();
+    StartApiStatusPoll();
   }
 
   private void StopPipeline() {
+    StopApiStatusPoll();
     _pipeline?.Stop();
     _pipeline = null;
     ClearPipelineState();
   }
 
+  private void StartApiStatusPoll() {
+    if (_apiStatusTimer is not null)
+      return;
+    _apiStatusTimer = new DispatcherTimer { Interval = ApiStatusPoll };
+    _apiStatusTimer.Tick += OnApiStatusTick;
+    _apiStatusTimer.Start();
+  }
+
+  private void StopApiStatusPoll() {
+    if (_apiStatusTimer is null)
+      return;
+    _apiStatusTimer.Stop();
+    _apiStatusTimer.Tick -= OnApiStatusTick;
+    _apiStatusTimer = null;
+  }
+
+  private void OnApiStatusTick(object? sender, EventArgs e) =>
+    _ = PollApiStatusAsync();
+
+  private async Task PollApiStatusAsync() {
+    if (Interlocked.Exchange(ref _apiStatusBusy, 1) == 1)
+      return;
+    try {
+      if (!Mailboxes.Any(box => !box.IsLocalStore))
+        return;
+      var api = ApiClient();
+      if (api is null)
+        return;
+      var status = await api.SyncStatusAsync().ConfigureAwait(true);
+      if (!status.IsSuccess || status.Value is null)
+        return;
+      ApplySyncStatus(status.Value);
+      DispatchSyncFeed(status.Value);
+      if (status.Value.PassCompleted is null)
+        return;
+      await ReconcileFoldersAfterPassAsync().ConfigureAwait(true);
+    }
+    finally {
+      Interlocked.Exchange(ref _apiStatusBusy, 0);
+    }
+  }
+
+  private void DispatchSyncFeed(SyncStatusResponse status) {
+    EnsureMailWorkspace();
+    foreach (var change in status.ArchiveChanges)
+      _workspace!.NotifyArchiveChanged(change);
+    if (status.PassCompleted is { } pass)
+      _workspace!.NotifyPassCompleted(pass);
+  }
+
+  private void ApplySyncStatus(SyncStatusResponse status) {
+    if (status.PassRunning
+        && !IsBusy
+        && (string.IsNullOrWhiteSpace(Status)
+            || Status == Copy.GettingMessages
+            || Status == Copy.SyncAlreadyRunning))
+      Status = Copy.GettingMessages;
+
+    var reauthChanged = false;
+    foreach (var item in status.Mailboxes) {
+      if (string.IsNullOrWhiteSpace(item.Id))
+        continue;
+      foreach (var box in Mailboxes.Where(row =>
+                 row.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase))) {
+        if (box.NeedsReauth != item.NeedsReauth) {
+          box.NeedsReauth = item.NeedsReauth;
+          reauthChanged = true;
+        }
+
+        if (item.Quota is { } quota)
+          ApplyMailboxQuota(box, quota);
+        ApplyFolderSnapshotFromStatus(box, item);
+      }
+
+      foreach (var node in FolderTree.Where(node =>
+                 node.IsAccount
+                 && node.Mailbox is { } bound
+                 && bound.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase))) {
+        if (node.Mailbox!.NeedsReauth == item.NeedsReauth)
+          continue;
+        node.Mailbox.NeedsReauth = item.NeedsReauth;
+        reauthChanged = true;
+      }
+    }
+
+    if (!reauthChanged)
+      return;
+    foreach (var node in FolderTree.Where(node => node.IsAccount))
+      node.NotifyCounts();
+    NotifyFolderCommands();
+  }
+
+  private async Task ReconcileFoldersAfterPassAsync() {
+    var openBox = SelectedMailbox;
+    if (openBox is not { IsLocalStore: false })
+      return;
+    if (SessionFor(openBox) is not { IsConnected: true } session)
+      return;
+    // Live LIST only for deletes; open message list reloads via Observer feed.
+    await LoadFoldersAsync(openBox, session, CancellationToken.None, openSelectedFolder: false)
+      .ConfigureAwait(true);
+  }
+
   private void NoteUiMailChange() =>
     Interlocked.Increment(ref _mailEpoch);
+
+  /// <summary>
+  /// Sync status is a cached LIST from the last pass, not live IMAP.
+  /// Contract: status may add folders and refresh counts; it never deletes.
+  /// Removals happen only from live LoadFoldersAsync (connect / after pass / mutations).
+  /// </summary>
+  private void ApplyFolderSnapshotFromStatus(MailboxAccount box, SyncMailboxStatus item) {
+    if (item.Folders.Count == 0)
+      return;
+    if (item.SnapshotUtc is { } snap
+        && _appliedFolderSnapshotUtc.TryGetValue(box.Id, out var applied)
+        && snap <= applied)
+      return;
+    ApplyFolderList(box, Mail.FolderTree.SyncStatusFolderAdapter.ToFolderInfos(item), preserveMissing: true);
+    if (item.SnapshotUtc is { } stamped)
+      _appliedFolderSnapshotUtc[box.Id] = stamped;
+  }
 
   private void ClearPipelineState() {
     lock (_freshGate)
       _freshRules.Clear();
     _folderPollUtc.Clear();
     _folderFailUtc.Clear();
+    _appliedFolderSnapshotUtc.Clear();
     _pipelineSticky = null;
     _pipelineSlot = 0;
   }
@@ -56,15 +188,14 @@ public partial class MainViewModel {
     foreach (var key in _folderFailUtc.Keys.Where(key =>
                key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList())
       _folderFailUtc.Remove(key);
+    _appliedFolderSnapshotUtc.Remove(mailboxId);
     if (_pipelineSticky is not null && _pipelineSticky.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
       _pipelineSticky = null;
   }
 
   private async Task<bool> FetchNextPageAsync(CancellationToken token) {
-    var pending = false;
     var snapshot = await Dispatcher.UIThread.InvokeAsync(() => {
       TrackConnectedMailboxes();
-      pending = SyncSessionPending();
       return CaptureIndexSnapshot();
     });
     var slots = new List<PipeSlot>();
@@ -81,7 +212,7 @@ public partial class MainViewModel {
     }
 
     if (slots.Count == 0)
-      return pending;
+      return false;
     var chosen = ChooseSlot(slots);
     if (chosen < 0)
       return false;
@@ -119,8 +250,13 @@ public partial class MainViewModel {
     }).ConfigureAwait(false);
     if (fresh.Count > 0)
       EnqueueFreshRules(slot.MailboxId, slot.Folder, fresh);
-    if (openFolder && (fresh.Count > 0 || (applyFlags && sync.Flags.Count > 0)))
-      await ShowArchiveAsync(slot.MailboxId, slot.Folder, token).ConfigureAwait(false);
+    if (openFolder && (fresh.Count > 0 || (applyFlags && sync.Flags.Count > 0))) {
+      EnsureMailWorkspace();
+      _workspace!.NotifyArchiveChanged(new ArchiveFolderChangedEvent {
+        MailboxId = slot.MailboxId,
+        Folder = slot.Folder
+      });
+    }
 
     await SetIndexLineAsync(GlobalIndexLine(), token).ConfigureAwait(false);
     var counts = _archive.FolderCounts(slot.MailboxId, slot.Folder);
@@ -259,7 +395,7 @@ public partial class MainViewModel {
         }
 
         if (MailFetch.IsGone(result.Messages)) {
-          _archive.RemoveUids(item.MailboxId, item.Folder, [item.Uid]);
+          DropArchived(item.MailboxId, item.Folder, [item.Uid]);
           _indexSkip.Remove(key);
           fetched++;
           continue;
@@ -312,8 +448,15 @@ public partial class MainViewModel {
     var open = await Dispatcher.UIThread.InvokeAsync(() =>
       SelectedMailbox?.Id.Equals(mailboxId, StringComparison.OrdinalIgnoreCase) == true
       && SelectedFolder?.FullName.Equals(folder, StringComparison.OrdinalIgnoreCase) == true);
-    if (open)
-      await ShowArchiveAsync(mailboxId, folder, token).ConfigureAwait(false);
+    if (!open)
+      return;
+    await Dispatcher.UIThread.InvokeAsync(() => {
+      EnsureMailWorkspace();
+      _workspace!.NotifyArchiveChanged(new ArchiveFolderChangedEvent {
+        MailboxId = mailboxId,
+        Folder = folder
+      });
+    });
   }
 
   private void EnqueueFreshRules(string mailboxId, string folder, IReadOnlyList<MailMessageHeader> headers) {

@@ -839,10 +839,3 @@ public class MailArchiveMapTests {
   }
 }
 
-
-public class ArchiveFilesTests {
-  [Fact]
-  public void Hint_SaysArchiveIsOnThisPc() {
-    Assert.Contains("only on this PC", ArchiveFiles.Hint(), StringComparison.OrdinalIgnoreCase);
-  }
-}

@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using MaksIT.PostClient.UI.ViewModels;
 
 
@@ -12,6 +13,9 @@ public partial class PromptWindow : Window {
   }
 
   public static async Task<string?> ShowAsync(Window owner, PromptRequest request, string ok, string cancel) {
+    // ContextFlyout/MenuItem commands run while the flyout is still closing; showing a modal
+    // in the same turn can drop the dialog with no visible UI (looks like "nothing happens").
+    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
     var window = new PromptWindow {
       Title = request.Title
     };

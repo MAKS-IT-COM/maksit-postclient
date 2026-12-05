@@ -17,7 +17,7 @@ public static class AppInfo {
   public const string Site = "maks-it.com";
   public const string SiteUri = "https://maks-it.com";
   public const string License = "Apache License 2.0";
-  public const string Summary = "Desktop mail client for PEC, REM, and IMAP. Mail stays on this PC.";
+  public const string Summary = "Desktop mail client for PEC, REM, and IMAP. Local stores stay in this profile; server mailboxes sync through the Postclient Api on this machine.";
 
   public static string Copyright =>
     $"Copyright {DateTime.UtcNow.Year} Maksym Sadovnychyy (MAKS-IT)";

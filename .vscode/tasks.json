@@ -2,15 +2,33 @@
     "version": "2.0.0",
     "tasks": [
         {
+            "label": "stop-postclient",
+            "type": "shell",
+            "command": "Get-CimInstance Win32_Process | Where-Object { ($_.Name -match '^MaksIT\\.PostClient(\\.UI)?\\.exe$') -or ($_.CommandLine -and $_.CommandLine -match 'MaksIT\\.PostClient(\\.UI)?(\\.dll|\\.exe)') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 800",
+            "problemMatcher": [],
+            "presentation": {
+                "reveal": "silent",
+                "panel": "shared",
+                "showReuseMessage": false,
+                "clear": false
+            }
+        },
+        {
             "label": "build",
+            "dependsOn": "stop-postclient",
             "command": "dotnet",
             "type": "process",
             "args": [
                 "build",
-                "${workspaceFolder}/src/MaksIT.PostClient.UI/MaksIT.PostClient.UI.csproj",
+                "${workspaceFolder}/src/MaksIT.PostClient.slnx",
+                "-m:1",
                 "/property:GenerateFullPaths=true",
                 "/consoleloggerparameters:NoSummary;ForceNoAlign"
             ],
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
             "problemMatcher": "$msCompile"
         },
         {

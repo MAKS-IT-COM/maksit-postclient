@@ -1,4 +1,3 @@
-using MimeKit;
 using MaksIT.Results;
 
 
@@ -187,9 +186,13 @@ public sealed class LocalStoreSession : IMailSession, IFileMailStore {
         var source = MessagePath(fromFolder, id);
         if (!File.Exists(source))
           continue;
-        var dest = MessagePath(toFolder, NextUid(toFolder));
-        File.Copy(source, dest, overwrite: false);
-        File.Delete(source);
+        // Keep the same UID so the archive can relocate without a remapping table.
+        var dest = MessagePath(toFolder, id);
+        if (source.Equals(dest, StringComparison.OrdinalIgnoreCase))
+          continue;
+        if (File.Exists(dest))
+          File.Delete(dest);
+        File.Move(source, dest);
       }
 
       return Task.FromResult(Result.Ok());

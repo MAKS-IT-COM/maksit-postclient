@@ -195,6 +195,26 @@ public class MailAuthServiceHubTests {
   }
 
   [Fact]
+  public async Task ResolveAsync_RefusesWhenRenewalDisabled() {
+    var secrets = new FileSecretStore(Path.Combine(Path.GetTempPath(), "postclient-hub-" + Guid.NewGuid().ToString("N") + ".bin"));
+    var hub = new FakeIdentityHub();
+    var auth = new MailAuthService(secrets, hub, renewHubSessions: false);
+    var box = new MailboxAccount { AuthKind = MailAuthKind.Google };
+    auth.SaveTokens(box.Id, new OAuthTokenSet {
+      HubToken = "hub-jwt",
+      HubRefreshToken = "hub-refresh",
+      HubExpires = DateTimeOffset.UtcNow.AddHours(1),
+      AccessToken = "cached-imap",
+      AccessExpires = DateTimeOffset.UtcNow.AddMinutes(30),
+      Email = "user@gmail.com"
+    });
+    var material = await auth.ResolveAsync(box, password: null, TestContext.Current.CancellationToken);
+    Assert.False(material.IsSuccess);
+    Assert.Contains("Api host", string.Join("; ", material.Messages), StringComparison.OrdinalIgnoreCase);
+    Assert.Equal(0, hub.MailboxCalls);
+  }
+
+  [Fact]
   public async Task ResolveAsync_ExpiredHubSessionUsesCachedMailbox() {
     var secrets = new FileSecretStore(Path.Combine(Path.GetTempPath(), "postclient-hub-" + Guid.NewGuid().ToString("N") + ".bin"));
     var hub = new FakeIdentityHub();
@@ -268,6 +288,16 @@ file sealed class FakeIdentityHub : IIdentityHubIdpClient {
     string provider,
     string postLogin,
     string codeChallenge,
+    bool mailboxPurpose = false,
+    CancellationToken cancellationToken = default) =>
+    Task.FromResult(Result<string>.NotImplemented(null, "not used"));
+
+  public Task<Result<string>> GetLoginExternalChallengeAsync(
+    string provider,
+    string postLogin,
+    string codeChallenge,
+    string? app,
+    string? loginHint = null,
     bool mailboxPurpose = false,
     CancellationToken cancellationToken = default) =>
     Task.FromResult(Result<string>.NotImplemented(null, "not used"));

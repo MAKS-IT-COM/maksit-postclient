@@ -12,17 +12,30 @@
         MinHeight="480"
         WindowStartupLocation="CenterOwner">
   <DockPanel Margin="16" LastChildFill="True">
-    <TextBlock DockPanel.Dock="Top"
-               Text="{Binding Copy.RulesHint}"
-               Classes="hint"
-               TextWrapping="Wrap"
-               Margin="0,0,0,8" />
-    <TextBlock DockPanel.Dock="Top"
-               Text="{Binding Status}"
-               Classes="hint"
-               TextWrapping="Wrap"
-               Margin="0,0,0,12"
-               IsVisible="{Binding HasStatus}" />
+    <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,12">
+      <TextBlock Text="{Binding ApiPlacementTitle}" Classes="kicker" />
+      <TextBlock Text="{Binding ApiPlacementHint}"
+                 Classes="hint"
+                 TextWrapping="Wrap" />
+      <TextBlock Text="{Binding Copy.RulesScopeLabel}" Classes="hint" />
+      <ComboBox ItemsSource="{Binding Scopes}"
+                SelectedItem="{Binding SelectedScopeRow}"
+                HorizontalAlignment="Left"
+                MinWidth="260">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:ChoiceRow">
+            <TextBlock Text="{Binding Title}" />
+          </DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+      <TextBlock Text="{Binding ScopeHint}"
+                 Classes="hint"
+                 TextWrapping="Wrap" />
+      <TextBlock Text="{Binding Status}"
+                 Classes="hint"
+                 TextWrapping="Wrap"
+                 IsVisible="{Binding HasStatus}" />
+    </StackPanel>
     <StackPanel DockPanel.Dock="Bottom"
                 Orientation="Horizontal"
                 HorizontalAlignment="Right"

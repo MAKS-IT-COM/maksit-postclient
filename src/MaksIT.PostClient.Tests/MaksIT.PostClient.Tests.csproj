@@ -11,14 +11,17 @@
 
   <ItemGroup>
     <PackageReference Include="coverlet.MTP" Version="10.1.0" />
-    <PackageReference Include="MaksIT.IdentityHub.Client" Version="4.0.0" />
+    <PackageReference Include="MaksIT.IdentityHub.Client" Version="4.2.1" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
     <PackageReference Include="xunit.v3" Version="4.0.2" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\MaksIT.PostClient.Client\MaksIT.PostClient.Client.csproj" />
+    <ProjectReference Include="..\MaksIT.PostClient.Contracts\MaksIT.PostClient.Contracts.csproj" />
+    <ProjectReference Include="..\MaksIT.PostClient.Engine\MaksIT.PostClient.Engine.csproj" />
     <ProjectReference Include="..\MaksIT.PostClient.Shared\MaksIT.PostClient.Shared.csproj" />
+    <ProjectReference Include="..\MaksIT.PostClient.UI\MaksIT.PostClient.UI.csproj" />
   </ItemGroup>
 
   <ItemGroup>
@@ -26,3 +29,4 @@
   </ItemGroup>
 
 </Project>
+

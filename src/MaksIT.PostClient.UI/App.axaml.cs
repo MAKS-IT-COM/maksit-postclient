@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.Markup.Xaml;
 using Avalonia.Controls.ApplicationLifetimes;
+using MaksIT.PostClient.Engine.Search;
 using MaksIT.PostClient.UI.ViewModels;
 
 
@@ -36,13 +37,26 @@ public partial class App : Application {
 
   private void CompleteStartup(ScreenshotTourOptions? tour) {
     AppPaths.EnsureDirectories();
+    Directory.CreateDirectory(SharedMailPaths.Root());
+    var appConfig = new AppConfigurationService();
+    var secrets = new LayeredSecretStore(new FileSecretStore(), new SharedSecretStore());
+    var migrated = MachineStoreMigration.Apply(appConfig, secrets);
+    if (!migrated.IsSuccess)
+      AppLog.Write("Machine store migration: " + string.Join(" ", migrated.Messages));
+
     var services = new ServiceCollection();
-    services.AddSingleton(_ => new ConfigurationFileService());
+    services.AddSingleton(_ => appConfig);
+    // Desktop keyword/RAG indexing is client-only; settings live in the user profile.
+    services.AddSingleton(typeof(SemanticIndexKind), SemanticIndexKind.ClientOnly);
+    services.AddSingleton<Func<IReadOnlyList<MailboxAccount>>>(sp =>
+      () => sp.GetRequiredService<AppConfigurationService>().Current.Mailboxes);
+    services.AddSingleton(sp => sp.GetRequiredService<AppConfigurationService>().UserFiles);
+    services.AddSingleton<ISecretStore>(_ => secrets);
     services.AddPostClient();
     services.AddSingleton<MainViewModel>();
     services.AddSingleton(sp => new MainWindow(
       sp.GetRequiredService<MainViewModel>(),
-      sp.GetRequiredService<ConfigurationFileService>(),
+      sp.GetRequiredService<AppConfigurationService>(),
       tour));
     _services = services.BuildServiceProvider();
 

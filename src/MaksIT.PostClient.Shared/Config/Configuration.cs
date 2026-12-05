@@ -61,6 +61,13 @@ public sealed class Configuration {
       mailbox.Provider = MailProvider.Normalize(mailbox.Provider);
       mailbox.CertifiedKind = MailCertifiedKind.ForProvider(mailbox.Provider, mailbox.CertifiedKind);
       mailbox.AuthKind = MailAuthKind.Normalize(mailbox.AuthKind);
+      // DisplayName is the person name only; provider mark is composed in Label for the sidebar.
+      var cleaned = MailboxAccount.CleanDisplayName(mailbox.DisplayName, mailbox.Address);
+      if (cleaned.Length > 0)
+        mailbox.DisplayName = cleaned;
+      else if (!string.IsNullOrWhiteSpace(mailbox.DisplayName)
+               && mailbox.DisplayName.Trim().Equals(mailbox.Address, StringComparison.OrdinalIgnoreCase))
+        mailbox.DisplayName = "";
     }
 
     ReadingBodyKind = MailBodyKind.Normalize(ReadingBodyKind);
@@ -89,6 +96,7 @@ public sealed class Configuration {
       if (row.Days < 0)
         row.Days = 0;
     }
+
   }
 
   public MailboxAccount? FindMailbox(string? id) {

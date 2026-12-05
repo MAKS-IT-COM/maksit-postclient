@@ -6,6 +6,12 @@ using CommunityToolkit.Mvvm.Input;
 namespace MaksIT.PostClient.UI.ViewModels;
 
 
+public enum MailPolicyScope {
+  Server,
+  Client
+}
+
+
 public sealed partial class RuleEditViewModel : ObservableObject {
   public RuleEditViewModel() {
     Conditions.CollectionChanged += (_, _) => Refresh();
@@ -137,13 +143,13 @@ public sealed partial class RuleEditViewModel : ObservableObject {
       var destAccount = MailboxTitleOf?.Invoke(FolderOwner) ?? "";
       string dest;
       if (Action == MailRuleAction.Move) {
-        dest = string.IsNullOrWhiteSpace(Folder) ? Action : Action + " → " + Folder;
+        dest = string.IsNullOrWhiteSpace(Folder) ? Action : Action + " -> " + Folder;
         if (!string.IsNullOrWhiteSpace(destAccount)
             && !destAccount.Equals(account, StringComparison.OrdinalIgnoreCase))
           dest += " · " + destAccount;
       }
       else if (Action == MailRuleAction.Label)
-        dest = string.IsNullOrWhiteSpace(Label) ? Action : Action + " → " + Label;
+        dest = string.IsNullOrWhiteSpace(Label) ? Action : Action + " -> " + Label;
       else
         dest = Action;
       return string.IsNullOrWhiteSpace(account) ? dest : dest + " · " + account;
@@ -173,40 +179,70 @@ public sealed partial class RuleEditViewModel : ObservableObject {
 
 
 public sealed partial class RulesViewModel : ObservableObject {
-  private readonly ConfigurationFileService _files;
+  private readonly AppConfigurationService _files;
   private readonly IReadOnlyList<MailboxAccount> _mailboxes;
   private readonly Func<string, IReadOnlyList<(string Name, string FullName)>> _foldersOf;
   private readonly Func<string, Task>? _ensureFolders;
-  private readonly Func<Task<string>>? _runAll;
+  private readonly Func<MailPolicyScope, Task<string>>? _runAll;
   private readonly string _preferredMailboxId;
+  private readonly List<RuleEditViewModel> _all = [];
 
   public RulesViewModel(
-    ConfigurationFileService files,
+    AppConfigurationService files,
     IEnumerable<MailboxAccount>? mailboxes = null,
     Func<string, IReadOnlyList<(string Name, string FullName)>>? foldersOf = null,
     Func<string, Task>? ensureFolders = null,
     string? preferredMailboxId = null,
-    Func<Task<string>>? runAll = null) {
+    Func<MailPolicyScope, Task<string>>? runAll = null) {
     _files = files;
     _mailboxes = (mailboxes ?? files.Current.Mailboxes ?? []).ToList();
     _foldersOf = foldersOf ?? (_ => []);
     _ensureFolders = ensureFolders;
     _runAll = runAll;
     _preferredMailboxId = preferredMailboxId ?? "";
-    Accounts = _mailboxes
-      .Select(box => new ChoiceRow { Id = box.Id, Title = box.Label })
-      .ToList();
+    Scopes = [
+      new ChoiceRow { Id = nameof(MailPolicyScope.Server), Title = ApiPlacementPresentation.ServerScopeTitle(Copy) },
+      new ChoiceRow { Id = nameof(MailPolicyScope.Client), Title = Copy.RulesScopeClient }
+    ];
     foreach (var rule in files.Current.Rules ?? [])
-      Rules.Add(Bind(RuleEditViewModel.FromModel(rule)));
-    Selected = Rules.FirstOrDefault();
+      _all.Add(Bind(RuleEditViewModel.FromModel(rule)));
+    Scope = DefaultScope();
+    RebuildVisible();
   }
 
   public UiCopy Copy =>
     UiLocale.Copy;
 
-  public IReadOnlyList<ChoiceRow> Accounts { get; }
+  public string ApiPlacementTitle =>
+    ApiPlacementPresentation.Title(Copy);
+
+  public string ApiPlacementHint =>
+    ApiPlacementPresentation.Hint(Copy);
+
+  public IReadOnlyList<ChoiceRow> Scopes { get; }
+
+  public IReadOnlyList<ChoiceRow> Accounts { get; private set; } = [];
 
   public ObservableCollection<RuleEditViewModel> Rules { get; } = [];
+
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(ScopeHint))]
+  [NotifyPropertyChangedFor(nameof(SelectedScopeRow))]
+  private MailPolicyScope scope = MailPolicyScope.Server;
+
+  public string ScopeHint =>
+    Scope == MailPolicyScope.Client ? Copy.RulesHintClient : Copy.RulesHintServer;
+
+  public ChoiceRow? SelectedScopeRow {
+    get => Scopes.FirstOrDefault(s => s.Id.Equals(Scope.ToString(), StringComparison.Ordinal));
+    set {
+      if (value is null)
+        return;
+      Scope = value.Id.Equals(nameof(MailPolicyScope.Client), StringComparison.Ordinal)
+        ? MailPolicyScope.Client
+        : MailPolicyScope.Server;
+    }
+  }
 
   [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(HasSelected))]
@@ -261,44 +297,53 @@ public sealed partial class RulesViewModel : ObservableObject {
     MailRuleAction.Label
   ];
 
+  partial void OnScopeChanged(MailPolicyScope value) =>
+    RebuildVisible();
+
   public void Persist() {
+    CaptureVisible();
     var configuration = _files.Current;
-    configuration.Rules = Rules.Select(r => r.ToModel()).ToList();
+    configuration.Rules = _all.Select(r => r.ToModel()).ToList();
     _files.Save(configuration);
   }
 
   public int Import(string path) {
+    CaptureVisible();
     var imported = OutlookRules.FromFile(path);
     foreach (var rule in imported) {
       rule.MailboxId = GuessMailbox(rule);
       rule.FolderMailboxId = GuessFolderMailbox(rule);
     }
-    var merged = Rules.Select(r => r.ToModel()).ToList();
+    var merged = _all.Select(r => r.ToModel()).ToList();
     MailRuleEngine.Merge(merged, imported);
-    Rules.Clear();
+    _all.Clear();
     foreach (var rule in merged)
-      Rules.Add(Bind(RuleEditViewModel.FromModel(rule)));
-    Selected = Rules.FirstOrDefault();
+      _all.Add(Bind(RuleEditViewModel.FromModel(rule)));
     Persist();
+    RebuildVisible();
     _ = PrepareAsync();
     RunAllCommand.NotifyCanExecuteChanged();
     return imported.Count(r => r.HasWork);
   }
 
-  public void Export(string path) =>
-    File.WriteAllBytes(path, OutlookRules.ToJson(Rules.Select(r => r.ToModel())));
+  public void Export(string path) {
+    CaptureVisible();
+    File.WriteAllBytes(path, OutlookRules.ToJson(_all.Select(r => r.ToModel())));
+  }
 
   [RelayCommand]
   private void Add() {
+    var mailboxId = PreferredInScope();
     var row = Bind(new RuleEditViewModel {
-      Name = "Rule " + (Rules.Count + 1),
+      Name = "Rule " + (_all.Count + 1),
       Action = MailRuleAction.Move,
-      MailboxId = _preferredMailboxId,
-      FolderMailboxId = _preferredMailboxId
+      MailboxId = mailboxId,
+      FolderMailboxId = mailboxId
     });
     row.Conditions.Add(new MailRuleCondition { Field = "from", Op = "contains" });
     row.Refresh();
-    Rules.Add(row);
+    _all.Add(row);
+    RebuildVisible();
     Selected = row;
     Persist();
     RunAllCommand.NotifyCanExecuteChanged();
@@ -308,7 +353,8 @@ public sealed partial class RulesViewModel : ObservableObject {
   private void Delete() {
     if (Selected is null)
       return;
-    Rules.Remove(Selected);
+    _all.Remove(Selected);
+    RebuildVisible();
     Selected = Rules.FirstOrDefault();
     Persist();
     RunAllCommand.NotifyCanExecuteChanged();
@@ -329,7 +375,7 @@ public sealed partial class RulesViewModel : ObservableObject {
       return;
     IsRunning = true;
     try {
-      Status = await _runAll().ConfigureAwait(true);
+      Status = await _runAll(Scope).ConfigureAwait(true);
     }
     catch (Exception ex) {
       Status = ex.Message;
@@ -353,7 +399,7 @@ public sealed partial class RulesViewModel : ObservableObject {
   }
 
   public async Task PrepareAsync() {
-    var ids = Rules
+    var ids = _all
       .SelectMany(r => new[] { r.MailboxId, r.FolderMailboxId })
       .Append(_preferredMailboxId)
       .Where(id => !string.IsNullOrWhiteSpace(id))
@@ -368,6 +414,51 @@ public sealed partial class RulesViewModel : ObservableObject {
       rule.Refresh();
     OnPropertyChanged(nameof(SelectedAccount));
     OnPropertyChanged(nameof(SelectedFolderAccount));
+  }
+
+  private void RebuildVisible() {
+    CaptureVisible();
+    Accounts = _mailboxes
+      .Where(MatchesScope)
+      .Select(box => new ChoiceRow { Id = box.Id, Title = box.Label })
+      .ToList();
+    OnPropertyChanged(nameof(Accounts));
+    Rules.Clear();
+    foreach (var rule in _all.Where(MatchesScope))
+      Rules.Add(rule);
+    if (Selected is null || !Rules.Contains(Selected))
+      Selected = Rules.FirstOrDefault();
+    OnPropertyChanged(nameof(SelectedAccount));
+    OnPropertyChanged(nameof(SelectedFolderAccount));
+    RunAllCommand.NotifyCanExecuteChanged();
+  }
+
+  private void CaptureVisible() {
+    // Visible rows already mutate in place inside _all; nothing to copy.
+  }
+
+  private MailPolicyScope DefaultScope() {
+    if (!string.IsNullOrWhiteSpace(_preferredMailboxId)
+        && AppConfigurationService.IsClientMailbox(_preferredMailboxId, _mailboxes))
+      return MailPolicyScope.Client;
+    if (_mailboxes.Any(box => !box.IsLocalStore))
+      return MailPolicyScope.Server;
+    return MailPolicyScope.Client;
+  }
+
+  private bool MatchesScope(MailboxAccount box) =>
+    Scope == MailPolicyScope.Client ? box.IsLocalStore : !box.IsLocalStore;
+
+  private bool MatchesScope(RuleEditViewModel rule) =>
+    Scope == MailPolicyScope.Client
+      ? AppConfigurationService.IsClientMailbox(rule.MailboxId, _mailboxes)
+      : !AppConfigurationService.IsClientMailbox(rule.MailboxId, _mailboxes);
+
+  private string PreferredInScope() {
+    if (!string.IsNullOrWhiteSpace(_preferredMailboxId)
+        && Accounts.Any(a => a.Id.Equals(_preferredMailboxId, StringComparison.OrdinalIgnoreCase)))
+      return _preferredMailboxId;
+    return Accounts.FirstOrDefault()?.Id ?? "";
   }
 
   private async Task EnsureThenRefreshAsync(RuleEditViewModel row) {
@@ -395,35 +486,34 @@ public sealed partial class RulesViewModel : ObservableObject {
   private string MailboxTitle(string mailboxId) {
     if (string.IsNullOrWhiteSpace(mailboxId))
       return "";
-    return Accounts.FirstOrDefault(a => a.Id.Equals(mailboxId, StringComparison.OrdinalIgnoreCase))?.Title
+    return _mailboxes.FirstOrDefault(m => m.Id.Equals(mailboxId, StringComparison.OrdinalIgnoreCase))?.Label
       ?? "";
   }
 
   private string GuessMailbox(MailRule rule) {
+    var scoped = _mailboxes.Where(MatchesScope).ToList();
     if (!string.IsNullOrWhiteSpace(rule.MailboxId)
-        && _mailboxes.Any(m => m.Id.Equals(rule.MailboxId, StringComparison.OrdinalIgnoreCase)))
+        && scoped.Any(m => m.Id.Equals(rule.MailboxId, StringComparison.OrdinalIgnoreCase)))
       return rule.MailboxId;
-    var hits = _mailboxes
+    var hits = scoped
       .Where(box => MailRuleEngine.ExactFolder(rule.Folder, FoldersFor(box.Id)) is not null)
       .Select(box => box.Id)
       .ToList();
     if (hits.Count == 1)
       return hits[0];
-    if (_mailboxes.Count == 1)
-      return _mailboxes[0].Id;
-    if (!string.IsNullOrWhiteSpace(_preferredMailboxId)
-        && _mailboxes.Any(m => m.Id.Equals(_preferredMailboxId, StringComparison.OrdinalIgnoreCase)))
-      return _preferredMailboxId;
-    return "";
+    if (scoped.Count == 1)
+      return scoped[0].Id;
+    return PreferredInScope();
   }
 
   private string GuessFolderMailbox(MailRule rule) {
+    var scoped = _mailboxes.Where(MatchesScope).ToList();
     if (!string.IsNullOrWhiteSpace(rule.FolderMailboxId)
-        && _mailboxes.Any(m => m.Id.Equals(rule.FolderMailboxId, StringComparison.OrdinalIgnoreCase)))
+        && scoped.Any(m => m.Id.Equals(rule.FolderMailboxId, StringComparison.OrdinalIgnoreCase)))
       return rule.FolderMailboxId;
     if (MailRuleEngine.ExactFolder(rule.Folder, FoldersFor(rule.MailboxId)) is not null)
       return rule.MailboxId;
-    var hits = _mailboxes
+    var hits = scoped
       .Where(box => MailRuleEngine.ExactFolder(rule.Folder, FoldersFor(box.Id)) is not null)
       .Select(box => box.Id)
       .ToList();

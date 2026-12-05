@@ -3,6 +3,8 @@ using Avalonia.Input;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Avalonia.Interactivity;
+using MaksIT.PostClient.UI.Layout;
+using MaksIT.PostClient.UI.Mail;
 using MaksIT.PostClient.UI.ViewModels;
 
 
@@ -10,12 +12,15 @@ namespace MaksIT.PostClient.UI.Views.Mail;
 
 
 public partial class FolderPaneView : UserControl {
-  private MainViewModel? _model;
+  private FolderPaneViewModel? _pane;
   private Point _dragOrigin;
   private FolderNodeViewModel? _dragFolder;
   private PointerPressedEventArgs? _dragPress;
   private bool _dragging;
   private bool _syncingSelection;
+  private bool _messageDropActive;
+  private bool _constrainingHost;
+  private double _lastHostHeight;
 
   public FolderPaneView() {
     InitializeComponent();
@@ -30,50 +35,111 @@ public partial class FolderPaneView : UserControl {
       RoutingStrategies.Tunnel | RoutingStrategies.Bubble,
       true);
     FolderTree.AddHandler(InputElement.KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
-    DataContextChanged += (_, _) => Hook(DataContext as MainViewModel);
-    Loaded += (_, _) => RestoreSelection();
-    Hook(DataContext as MainViewModel);
+    FolderTree.AddHandler(DragDrop.DragLeaveEvent, OnDragLeave, RoutingStrategies.Bubble);
+    DataContextChanged += (_, _) => Hook(DataContext as FolderPaneViewModel);
+    Loaded += (_, _) => {
+      ConstrainFolderTreeHost();
+      RestoreSelection();
+    };
+    SizeChanged += (_, _) => ConstrainFolderTreeHost();
+    LayoutUpdated += (_, _) => ConstrainFolderTreeHost();
+    Hook(DataContext as FolderPaneViewModel);
   }
 
-  private void Hook(MainViewModel? model) {
-    if (ReferenceEquals(_model, model))
+  protected override Size MeasureOverride(Size availableSize) {
+    // Cap height so the folder ScrollViewer gets a window-sized viewport.
+    // Keep the grid column width untouched (width clamp hid this pane).
+    var limit = MailLayoutClamp.CapHeight(availableSize, this);
+    var measured = base.MeasureOverride(limit);
+    var width = double.IsInfinity(availableSize.Width) ? measured.Width : availableSize.Width;
+    var height = double.IsInfinity(availableSize.Height) || availableSize.Height <= 0
+      ? limit.Height
+      : Math.Min(availableSize.Height, limit.Height);
+
+    return new Size(width, height);
+  }
+
+  private void ConstrainFolderTreeHost() {
+    if (_constrainingHost || FolderTreeHost is null || Bounds.Height <= 0)
       return;
 
-    if (_model is not null)
-      _model.FolderTreeSelectionRestoreRequested -= RestoreSelection;
-
-    _model = model;
-
-    if (_model is null)
+    var header = FoldersHeader?.Bounds.Height ?? 0;
+    var marginTop = FolderTreeScroll?.Margin.Top ?? 0;
+    var marginBottom = FolderTreeScroll?.Margin.Bottom ?? 0;
+    var height = Math.Floor(Bounds.Height - header - marginTop - marginBottom);
+    if (height < 40 || Math.Abs(_lastHostHeight - height) < 0.5)
       return;
 
-    _model.FolderTreeSelectionRestoreRequested += RestoreSelection;
+    _constrainingHost = true;
+
+    try {
+      _lastHostHeight = height;
+      // MaxHeight keeps Stretch measure working; fixed Height fought the grid.
+      FolderTreeHost.MaxHeight = height;
+      if (FolderTreeScroll is not null)
+        FolderTreeScroll.MaxHeight = height;
+    }
+    finally {
+      _constrainingHost = false;
+    }
+  }
+
+  private MainViewModel? Shell =>
+    _pane?.Shell;
+
+  private IMailSurfaceFacade? Surface =>
+    _pane?.MailSurface;
+
+  private void Hook(FolderPaneViewModel? pane) {
+    if (ReferenceEquals(_pane, pane))
+      return;
+
+    if (_pane is not null)
+      _pane.FolderTreeSelectionRestoreRequested -= RestoreSelection;
+
+    _pane = pane;
+
+    if (_pane is null)
+      return;
+
+    _pane.FolderTreeSelectionRestoreRequested += RestoreSelection;
   }
 
   private void OnSelectionChanged(object? sender, SelectionChangedEventArgs e) {
-    if (_syncingSelection || DataContext is not MainViewModel vm)
+    // Message drops must not switch the open folder - otherwise the list never
+    // removes the moved rows (selection already jumped to the destination).
+    if (_syncingSelection || _messageDropActive || _pane is null)
       return;
 
-    vm.SetSelectedFolders(
+    _pane.SetSelectedFolders(
       FolderTree.SelectedItems.OfType<FolderNodeViewModel>(),
       FolderTree.SelectedItem as FolderNodeViewModel);
   }
 
   private void RestoreSelection() {
-    if (DataContext is not MainViewModel vm)
+    if (_pane is null)
+      return;
+
+    var wanted = new List<FolderNodeViewModel>();
+    foreach (var node in _pane.SelectedFolderNodes) {
+      if (!wanted.Contains(node))
+        wanted.Add(node);
+    }
+
+    if (_pane.SelectedFolderNode is not null && !wanted.Contains(_pane.SelectedFolderNode))
+      wanted.Insert(0, _pane.SelectedFolderNode);
+
+    var current = FolderTree.SelectedItems.OfType<FolderNodeViewModel>().ToList();
+    if (current.Count == wanted.Count
+        && current.Zip(wanted).All(pair => ReferenceEquals(pair.First, pair.Second)))
       return;
 
     _syncingSelection = true;
 
     try {
       FolderTree.SelectedItems.Clear();
-
-      foreach (var node in vm.SelectedFolderNodes)
+      foreach (var node in wanted)
         FolderTree.SelectedItems.Add(node);
-
-      if (vm.SelectedFolderNode is not null
-          && !FolderTree.SelectedItems.Contains(vm.SelectedFolderNode))
-        FolderTree.SelectedItems.Add(vm.SelectedFolderNode);
     }
     finally {
       _syncingSelection = false;
@@ -81,17 +147,17 @@ public partial class FolderPaneView : UserControl {
   }
 
   private void OnContextRequested(object? sender, ContextRequestedEventArgs e) {
-    if (DataContext is not MainViewModel vm)
+    if (_pane is null)
       return;
 
     var current = e.Source as Visual;
 
     while (current is not null) {
       if (current is Control { DataContext: FolderNodeViewModel node }) {
-        if (!vm.SelectedFolderNodes.Contains(node))
-          vm.SetSelectedFolders([node], node);
+        if (!_pane.SelectedFolderNodes.Contains(node))
+          _pane.SetSelectedFolders([node], node);
         else
-          vm.RefreshFolderMenu();
+          _pane.RefreshFolderMenu();
 
         RestoreSelection();
 
@@ -149,8 +215,8 @@ public partial class FolderPaneView : UserControl {
     }
 
     _dragging = true;
-    var folders = DataContext is MainViewModel vm
-      ? vm.DragFolderNames(_dragFolder)
+    var folders = Shell is { } shell
+      ? shell.DragFolderNames(_dragFolder)
       : new List<string> { _dragFolder.Folder.FullName };
 
     if (folders.Count == 0) {
@@ -177,72 +243,101 @@ public partial class FolderPaneView : UserControl {
   }
 
   private void OnDragOver(object? sender, DragEventArgs e) {
+    if (e.DataTransfer?.Contains(MailDrag.Messages) == true)
+      _messageDropActive = true;
+
     e.DragEffects = CanDrop(e, out _) ? DragDropEffects.Move : DragDropEffects.None;
     e.Handled = true;
+  }
+
+  private void OnDragLeave(object? sender, DragEventArgs e) {
+    if (_messageDropActive) {
+      _messageDropActive = false;
+      RestoreSelection();
+    }
   }
 
   private async void OnDrop(object? sender, DragEventArgs e) {
     e.Handled = true;
 
-    if (DataContext is not MainViewModel vm)
+    if (Surface is null || Shell is null)
       return;
 
     var dest = DropNodeAt(e);
 
-    if (dest?.Mailbox is null)
+    if (dest?.Mailbox is null) {
+      EndMessageDrop();
       return;
+    }
 
     var data = e.DataTransfer;
 
-    if (data is null)
+    if (data is null) {
+      EndMessageDrop();
       return;
+    }
 
-    if (data.Contains(MailDrag.Messages)) {
-      var packed = data.TryGetValue(MailDrag.Messages);
+    try {
+      if (data.Contains(MailDrag.Messages)) {
+        var packed = data.TryGetValue(MailDrag.Messages);
 
-      if (!MailDragPayload.TryUnpackMessages(packed, out var mailboxId, out var from, out var ids))
-        return;
+        if (!MailDragPayload.TryUnpackMessages(packed, out var mailboxId, out var from, out var ids))
+          return;
 
-      if (!vm.CanDropMessagesOn(dest, mailboxId, from)) {
-        if (dest.Mailbox.Id.Equals(mailboxId, StringComparison.OrdinalIgnoreCase)
-            && dest.Folder is not null
-            && dest.Folder.FullName.Equals(from, StringComparison.OrdinalIgnoreCase))
-          vm.Status = vm.Copy.AlreadyInFolder;
+        if (!Surface.CanDropMessages(dest, mailboxId, from)) {
+          if (dest.Mailbox.Id.Equals(mailboxId, StringComparison.OrdinalIgnoreCase)
+              && dest.Folder is not null
+              && dest.Folder.FullName.Equals(from, StringComparison.OrdinalIgnoreCase))
+            Shell.Status = Shell.Copy.AlreadyInFolder;
+
+          return;
+        }
+
+        // Keep the open folder; TreeView may have highlighted the drop target.
+        RestoreSelection();
+        await Surface.DropMessagesAsync(dest, mailboxId, from, ids);
 
         return;
       }
 
-      await vm.DropMessagesAsync(dest, mailboxId, from, ids);
+      if (data.Contains(MailDrag.Folders)) {
+        var packed = data.TryGetValue(MailDrag.Folders);
 
+        if (!MailDragPayload.TryUnpackFolders(packed, out var mailboxId, out var folders))
+          return;
+
+        var sources = folders.Select(folder => (mailboxId, folder)).ToList();
+
+        if (sources.All(source => !Surface.CanDropFolder(dest, source.mailboxId, source.folder)))
+          return;
+
+        await Surface.DropFoldersAsync(dest, sources);
+      }
+    }
+    finally {
+      EndMessageDrop();
+    }
+  }
+
+  private void EndMessageDrop() {
+    if (!_messageDropActive)
       return;
-    }
 
-    if (data.Contains(MailDrag.Folders)) {
-      var packed = data.TryGetValue(MailDrag.Folders);
-
-      if (!MailDragPayload.TryUnpackFolders(packed, out var mailboxId, out var folders))
-        return;
-
-      var sources = folders.Select(folder => (mailboxId, folder)).ToList();
-
-      if (sources.All(source => !vm.CanDropFolderOn(dest, source.mailboxId, source.folder)))
-        return;
-
-      await vm.DropFoldersAsync(dest, sources);
-    }
+    _messageDropActive = false;
+    RestoreSelection();
   }
 
   private bool CanDrop(DragEventArgs e, out FolderNodeViewModel? dest) {
     dest = DropNodeAt(e);
 
-    if (DataContext is not MainViewModel vm || dest?.Mailbox is null || e.DataTransfer is null)
+    if (Surface is null || dest?.Mailbox is null || e.DataTransfer is null)
       return false;
 
     if (e.DataTransfer.Contains(MailDrag.Messages)) {
       var packed = e.DataTransfer.TryGetValue(MailDrag.Messages);
 
       return MailDragPayload.TryUnpackMessages(packed, out var mailboxId, out var from, out _)
-        && vm.CanDropMessagesOn(dest, mailboxId, from);
+        && Surface.CanDropMessages(dest, mailboxId, from);
     }
 
     if (e.DataTransfer.Contains(MailDrag.Folders)) {
@@ -250,7 +345,7 @@ public partial class FolderPaneView : UserControl {
       var node = dest;
 
       return MailDragPayload.TryUnpackFolders(packed, out var mailboxId, out var folders)
-        && folders.Any(folder => vm.CanDropFolderOn(node, mailboxId, folder));
+        && folders.Any(folder => Surface.CanDropFolder(node, mailboxId, folder));
     }
 
     return false;
@@ -260,10 +355,10 @@ public partial class FolderPaneView : UserControl {
     if (e.Handled || e.Key != Key.Delete || IsTextInput())
       return;
 
-    if (DataContext is not MainViewModel vm || !vm.DeleteCustomFolderCommand.CanExecute(null))
+    if (_pane is null || !_pane.DeleteCustomFolderCommand.CanExecute(null))
       return;
 
-    vm.DeleteCustomFolderCommand.Execute(null);
+    _pane.DeleteCustomFolderCommand.Execute(null);
     e.Handled = true;
   }
 
@@ -286,7 +381,7 @@ public partial class FolderPaneView : UserControl {
     var accountArea = double.PositiveInfinity;
 
     foreach (var item in FolderTree.GetVisualDescendants().OfType<TreeViewItem>()) {
-      if (!item.IsVisible || item.DataContext is not FolderNodeViewModel node)
+      if (!item.IsVisible || item.DataContext is not FolderNodeViewModel node || node.IsAllEmails)
         continue;
 
       if (item.TranslatePoint(new Point(0, 0), FolderTree) is not { } origin)

@@ -68,6 +68,26 @@ public static class MailProvider {
   public static bool IsRemPreset(string? value) =>
     Normalize(value) == Intesi;
 
+  /// <summary>
+  /// Short provider mark (legacy). Sidebar labels now use the address domain via
+  /// <see cref="MailboxAccount.Label"/> (e.g. "on gmail.com").
+  /// </summary>
+  public static string SidebarMark(string? value) =>
+    Normalize(value) switch {
+      Gmail => "Gmail",
+      Outlook => "Outlook",
+      Aruba => "Aruba",
+      Legalmail => "Legalmail",
+      Namirial => "Namirial",
+      Postecert => "Poste",
+      Register => "Register",
+      Libero => "Libero",
+      Intesi => "Intesi",
+      Store => "Store",
+      Pst => "PST",
+      _ => ""
+    };
+
   public static void Apply(MailboxAccount box) {
     ArgumentNullException.ThrowIfNull(box);
     var provider = Normalize(box.Provider);

@@ -3,7 +3,7 @@
         xmlns:vm="using:MaksIT.PostClient.UI.ViewModels"
         x:Class="MaksIT.PostClient.UI.Windows.SemanticSearchWindow"
         x:DataType="vm:SemanticSearchViewModel"
-        Title="{Binding Copy.SemanticSearchTitle}"
+        Title="{Binding WindowTitle}"
         Icon="/Assets/icon.ico"
         Width="580"
         SizeToContent="Height"
@@ -23,7 +23,25 @@
     </StackPanel>
     <ScrollViewer>
       <StackPanel Spacing="12">
-        <TextBlock Text="{Binding Copy.SemanticSearchHint}"
+        <TextBlock Text="{Binding ApiPlacementTitle}"
+                   Classes="kicker"
+                   IsVisible="{Binding ShowApiPlacement}" />
+        <TextBlock Text="{Binding ApiPlacementHint}"
+                   Classes="hint"
+                   TextWrapping="Wrap"
+                   IsVisible="{Binding ShowApiPlacement}" />
+        <TextBlock Text="{Binding Copy.RulesScopeLabel}" Classes="hint" />
+        <ComboBox ItemsSource="{Binding Scopes}"
+                  SelectedItem="{Binding SelectedScopeRow}"
+                  HorizontalAlignment="Left"
+                  MinWidth="260">
+          <ComboBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:ChoiceRow">
+              <TextBlock Text="{Binding Title}" />
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <TextBlock Text="{Binding ScopeHint}"
                    Classes="hint"
                    TextWrapping="Wrap" />
 
@@ -48,16 +66,12 @@
                   IsEnabled="{Binding !IsWorking}" />
         <TextBlock Text="{Binding Copy.SemanticDevice}" Classes="kicker" />
         <StackPanel Spacing="4">
-          <RadioButton Content="{Binding Copy.SemanticDeviceAuto}"
-                       GroupName="semantic-device"
-                       IsEnabled="{Binding !IsWorking}"
-                       IsChecked="{Binding IsAuto}" />
           <RadioButton Content="{Binding Copy.SemanticDeviceCpu}"
-                       GroupName="semantic-device"
+                       GroupName="{Binding DeviceGroupName}"
                        IsEnabled="{Binding !IsWorking}"
                        IsChecked="{Binding IsCpu}" />
           <RadioButton Content="{Binding Copy.SemanticDeviceGpu}"
-                       GroupName="semantic-device"
+                       GroupName="{Binding DeviceGroupName}"
                        IsEnabled="{Binding GpuChoiceEnabled}"
                        IsChecked="{Binding IsGpu}" />
         </StackPanel>
@@ -65,6 +79,9 @@
                    Classes="hint"
                    TextWrapping="Wrap"
                    IsVisible="{Binding !GpuAvailable}" />
+        <TextBlock Text="{Binding DeviceHint}"
+                   Classes="hint"
+                   TextWrapping="Wrap" />
         <TextBlock Text="{Binding MeaningStatus}"
                    Classes="hint"
                    TextWrapping="Wrap" />
@@ -84,26 +101,28 @@
                    Classes="hint"
                    TextWrapping="Wrap" />
 
-        <TextBlock Text="{Binding Copy.SpamFilter}" Classes="kicker" />
-        <TextBlock Text="{Binding Copy.SpamFilterHint}"
-                   Classes="hint"
-                   TextWrapping="Wrap" />
-        <CheckBox Content="{Binding Copy.SpamFilter}"
-                  IsChecked="{Binding SpamFilter}"
-                  IsEnabled="{Binding !IsWorking}" />
-        <Button Content="{Binding Copy.SpamMarks}"
-                Classes="mail-tool"
-                HorizontalAlignment="Left"
-                Click="OnSpamMarksClick" />
+        <StackPanel Spacing="8">
+          <TextBlock Text="{Binding Copy.SpamFilter}" Classes="kicker" />
+          <TextBlock Text="{Binding Copy.SpamFilterHint}"
+                     Classes="hint"
+                     TextWrapping="Wrap" />
+          <CheckBox Content="{Binding Copy.SpamFilter}"
+                    IsChecked="{Binding SpamFilter}"
+                    IsEnabled="{Binding !IsWorking}" />
+          <Button Content="{Binding Copy.SpamMarks}"
+                  Classes="mail-tool"
+                  HorizontalAlignment="Left"
+                  Click="OnSpamMarksClick" />
 
-        <TextBlock Text="{Binding Copy.IndicesSanitize}" Classes="kicker" />
-        <TextBlock Text="{Binding Copy.IndicesSanitizeHint}"
-                   Classes="hint"
-                   TextWrapping="Wrap" />
-        <Button Content="{Binding Copy.IndicesSanitize}"
-                Classes="mail-tool"
-                HorizontalAlignment="Left"
-                Command="{Binding SanitizeIndicesCommand}" />
+          <TextBlock Text="{Binding Copy.IndicesSanitize}" Classes="kicker" />
+          <TextBlock Text="{Binding Copy.IndicesSanitizeHint}"
+                     Classes="hint"
+                     TextWrapping="Wrap" />
+          <Button Content="{Binding Copy.IndicesSanitize}"
+                  Classes="mail-tool"
+                  HorizontalAlignment="Left"
+                  Command="{Binding SanitizeIndicesCommand}" />
+        </StackPanel>
 
         <TextBlock Text="{Binding Status}"
                    Classes="hint"

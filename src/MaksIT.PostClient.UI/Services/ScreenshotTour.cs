@@ -21,7 +21,7 @@ internal static class ScreenshotTour {
   public static async Task RunAsync(
     Window window,
     MainViewModel model,
-    ConfigurationFileService files,
+    AppConfigurationService files,
     ScreenshotTourOptions options,
     Action<int> shutdown) {
     var manifest = new Manifest();
@@ -60,7 +60,7 @@ internal static class ScreenshotTour {
   private static async Task CaptureViewAsync(
     Window window,
     MainViewModel model,
-    ConfigurationFileService files,
+    AppConfigurationService files,
     ScreenshotTourOptions options,
     Manifest manifest,
     string view) {
@@ -181,13 +181,13 @@ internal static class ScreenshotTour {
         model.FoldersForRules,
         _ => Task.CompletedTask,
         model.SelectedMailbox?.Id,
-        () => Task.FromResult(""))
+        _ => Task.FromResult(""))
     };
 
-  private static SemanticSearchWindow CreateSearch(MainViewModel model, ConfigurationFileService files) =>
+  private static SemanticSearchWindow CreateSearch(MainViewModel model, AppConfigurationService files) =>
     new() { DataContext = SearchModel(model, files) };
 
-  private static SpamMarksWindow CreateSpam(MainViewModel model, ConfigurationFileService files) =>
+  private static SpamMarksWindow CreateSpam(MainViewModel model, AppConfigurationService files) =>
     new() { DataContext = SpamModel(model, files) };
 
   private static RetentionWindow CreateRetention(MainViewModel model) =>
@@ -196,22 +196,23 @@ internal static class ScreenshotTour {
         SampleFiles(model),
         model.Mailboxes,
         model.FoldersForRules,
-        () => Task.CompletedTask)
+        _ => Task.CompletedTask)
     };
 
-  private static SemanticSearchViewModel SearchModel(MainViewModel model, ConfigurationFileService files) =>
+  private static SemanticSearchViewModel SearchModel(MainViewModel model, AppConfigurationService files) =>
     new(
       files,
       model.SemanticSearch,
       model.SpamExamples,
       model.DeleteSpamExample,
-      model.NotSpamExampleAsync);
+      model.NotSpamExampleAsync,
+      mailboxes: model.Mailboxes);
 
-  private static SemanticSearchViewModel SpamModel(MainViewModel model, ConfigurationFileService files) =>
+  private static SemanticSearchViewModel SpamModel(MainViewModel model, AppConfigurationService files) =>
     new(
       files,
       model.SemanticSearch,
-      SampleSpam,
+      static _ => SampleSpam(),
       static _ => { },
       static _ => Task.CompletedTask);
 
@@ -239,10 +240,12 @@ internal static class ScreenshotTour {
     ];
   }
 
-  private static ConfigurationFileService SampleFiles(MainViewModel model) {
+  private static AppConfigurationService SampleFiles(MainViewModel model) {
     var dir = Path.Combine(Path.GetTempPath(), "postclient-screenshot-sample");
     Directory.CreateDirectory(dir);
-    var files = new ConfigurationFileService(Path.Combine(dir, "settings.json"));
+    var files = new AppConfigurationService(
+      new ConfigurationFileService(Path.Combine(dir, "user.json")),
+      new ConfigurationFileService(Path.Combine(dir, "machine.json")));
     var boxId = model.SelectedMailbox?.Id ?? model.Mailboxes.FirstOrDefault()?.Id ?? "";
     var configuration = files.Current;
     configuration.Language = UiLocale.Id;

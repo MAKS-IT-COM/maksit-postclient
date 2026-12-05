@@ -35,47 +35,65 @@ public class SharedMailboxTests {
   }
 
   [Fact]
-  public void PrivateMailStaysInTheAccountFolder() {
-    var box = new MailboxAccount { Id = "box2" };
-    var mailboxes = new List<MailboxAccount> { box };
-    Assert.Equal(
-      Path.Combine(AppPaths.AccountsDirectory(), "box2"),
-      MailArchiveLayout.MailRoot(box, mailboxes));
+  public void ServerMailAlwaysUsesSharedRoot() {
+    var previous = Environment.GetEnvironmentVariable(SharedMailPaths.Env);
+    var root = Path.Combine(Path.GetTempPath(), "postclient-layout-" + Guid.NewGuid().ToString("N"));
+    Environment.SetEnvironmentVariable(SharedMailPaths.Env, root);
+    try {
+      var box = new MailboxAccount { Id = "box2", Address = "a@b.com" };
+      Assert.Equal(
+        SharedMailPaths.AccountDirectory(box.Id),
+        MailArchiveLayout.MailRoot(box, [box]));
+    }
+    finally {
+      Environment.SetEnvironmentVariable(SharedMailPaths.Env, previous);
+    }
   }
 
   [Fact]
-  public void PrivatePlaceDoesNotPublish_OnlySharedOnesAreImported() {
+  public void MachineMigrationMovesPrivateArchiveIntoShared() {
     var previous = Environment.GetEnvironmentVariable(SharedMailPaths.Env);
-    var root = Path.Combine(Path.GetTempPath(), "postclient-central-" + Guid.NewGuid().ToString("N"));
+    var root = Path.Combine(Path.GetTempPath(), "postclient-migrate-" + Guid.NewGuid().ToString("N"));
     Environment.SetEnvironmentVariable(SharedMailPaths.Env, root);
+    var privateRoot = Path.Combine(AppPaths.AccountsDirectory(), "mine");
     try {
-      var privateBox = new MailboxAccount { Id = "mine", Address = "mine@example.com" };
-      var sharedBox = new MailboxAccount { Id = "ours", Address = "ours@example.com" };
-      var privateRoot = Path.Combine(AppPaths.AccountsDirectory(), privateBox.Id);
+      if (Directory.Exists(privateRoot))
+        Directory.Delete(privateRoot, recursive: true);
       Directory.CreateDirectory(privateRoot);
-      Assert.True(SharedMailboxStore.Place(privateBox, shared: false, privateRoot).IsSuccess);
-      Assert.False(File.Exists(SharedMailPaths.AccountFile(privateBox.Id)));
-      Assert.True(SharedMailboxStore.Place(
-        sharedBox,
-        shared: true,
-        Path.Combine(AppPaths.AccountsDirectory(), sharedBox.Id)).IsSuccess);
-      var listed = SharedMailboxStore.List();
-      Assert.Single(listed);
-      Assert.Equal("ours", listed[0].Id);
-      var configuration = new Configuration();
-      Assert.True(SharedMailboxStore.MergeMissing(configuration));
-      Assert.Single(configuration.Mailboxes);
-      Assert.Equal("ours", configuration.Mailboxes[0].Id);
+      File.WriteAllText(Path.Combine(privateRoot, "mail.db"), "payload");
+      var user = new ConfigurationFileService(Path.Combine(root, "user-settings.json"));
+      var configuration = user.Current;
+      configuration.Mailboxes = [
+        new MailboxAccount { Id = "mine", Address = "mine@example.com", Shared = false }
+      ];
+      configuration.Rules = [
+        new MailRule { Id = "r1", Name = "Move news", Enabled = true, Sequence = 1 }
+      ];
+      user.Save(configuration);
+      var app = new AppConfigurationService(user, new ConfigurationFileService(SharedMailPaths.ConfigurationFile()));
+      var secrets = new LayeredSecretStore(
+        new FileSecretStore(Path.Combine(root, "secrets.bin")),
+        new SharedSecretStore());
+      Assert.True(MachineStoreMigration.Apply(app, secrets).IsSuccess);
+      Assert.True(File.Exists(SharedMailPaths.AccountFile("mine")));
+      Assert.Equal("payload", File.ReadAllText(Path.Combine(SharedMailPaths.AccountDirectory("mine"), "mail.db")));
+      Assert.False(Directory.Exists(privateRoot));
+      var reloaded = app.Reload();
+      Assert.Single(reloaded.Mailboxes);
+      Assert.True(reloaded.Mailboxes[0].Shared);
+      Assert.Single(reloaded.Rules);
     }
     finally {
       Environment.SetEnvironmentVariable(SharedMailPaths.Env, previous);
       if (Directory.Exists(root))
         Directory.Delete(root, recursive: true);
+      if (Directory.Exists(privateRoot))
+        Directory.Delete(privateRoot, recursive: true);
     }
   }
 
   [Fact]
-  public void TogglingSharedMovesTheArchive() {
+  public void SharedPlaceKeepsArchiveUnderSharedRoot() {
     var previous = Environment.GetEnvironmentVariable(SharedMailPaths.Env);
     var root = Path.Combine(Path.GetTempPath(), "postclient-toggle-" + Guid.NewGuid().ToString("N"));
     Environment.SetEnvironmentVariable(SharedMailPaths.Env, root);
@@ -90,11 +108,9 @@ public class SharedMailboxTests {
       var sharedDb = Path.Combine(SharedMailPaths.AccountDirectory(box.Id), "mail.db");
       Assert.Equal("live", File.ReadAllText(sharedDb));
       Assert.False(Directory.Exists(privateRoot));
-
-      Assert.True(SharedMailboxStore.Place(box, shared: false, privateRoot).IsSuccess);
-      Assert.False(File.Exists(SharedMailPaths.AccountFile(box.Id)));
-      Assert.Equal("live", File.ReadAllText(Path.Combine(privateRoot, "mail.db")));
-      Assert.Equal(privateRoot, MailArchiveLayout.MailRoot(box, [box]));
+      Assert.Equal(
+        SharedMailPaths.AccountDirectory(box.Id),
+        MailArchiveLayout.MailRoot(box, [box]));
     }
     finally {
       Environment.SetEnvironmentVariable(SharedMailPaths.Env, previous);

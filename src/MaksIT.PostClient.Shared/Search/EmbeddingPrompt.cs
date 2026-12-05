@@ -5,25 +5,24 @@ public static class EmbeddingPrompt {
   public const int MaxChars = 6000;
 
   public static string Query(string text) =>
-    "task: search result | query: " + Clip(text);
+    "task: search result | query: " + MailAiPolicy.OpaqueField(text);
 
   public static string Document(string? title, string? from, string? body, string? attachments) {
-    var subject = string.IsNullOrWhiteSpace(title) ? "none" : Clip(title, 300);
+    var subject = string.IsNullOrWhiteSpace(title) ? "none" : MailAiPolicy.OpaqueField(title, 300);
     var bits = new List<string>();
-    if (!string.IsNullOrWhiteSpace(from))
-      bits.Add(from.Trim());
-    if (!string.IsNullOrWhiteSpace(body))
-      bits.Add(body.Trim());
-    if (!string.IsNullOrWhiteSpace(attachments))
-      bits.Add(attachments.Trim());
+    var fromText = MailAiPolicy.OpaqueField(from, 500);
+    if (fromText.Length > 0)
+      bits.Add(fromText);
+    var bodyText = MailAiPolicy.OpaqueField(body);
+    if (bodyText.Length > 0)
+      bits.Add(bodyText);
+    var attachText = MailAiPolicy.OpaqueField(attachments, 1000);
+    if (attachText.Length > 0)
+      bits.Add(attachText);
     var text = bits.Count == 0 ? "" : string.Join("\n", bits);
-    return "title: " + subject + " | text: " + Clip(text);
+    return "title: " + subject + " | text: " + MailAiPolicy.OpaqueField(text);
   }
 
-  public static string Clip(string? value, int max = MaxChars) {
-    var text = (value ?? "").Trim();
-    if (text.Length <= max)
-      return text;
-    return text[..max];
-  }
+  public static string Clip(string? value, int max = MaxChars) =>
+    MailAiPolicy.OpaqueField(value, max);
 }
