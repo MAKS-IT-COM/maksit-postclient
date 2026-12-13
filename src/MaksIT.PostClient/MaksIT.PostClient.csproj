@@ -8,10 +8,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="MaksIT.Core" Version="1.6.15" />
-    <PackageReference Include="MaksIT.Results" Version="2.1.1" />
-    <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.14" />
-    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.14" />
+    <PackageReference Include="MaksIT.Core" Version="1.6.19" />
+    <PackageReference Include="MaksIT.Results" Version="2.1.5" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
@@ -27,4 +27,5 @@
   </ItemGroup>
 
 </Project>
+
 

@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="MaksIT.Core" Version="1.6.15" />
+    <PackageReference Include="MaksIT.Core" Version="1.6.19" />
   </ItemGroup>
 
   <ItemGroup>
@@ -18,4 +18,5 @@
   </ItemGroup>
 
 </Project>
+
 

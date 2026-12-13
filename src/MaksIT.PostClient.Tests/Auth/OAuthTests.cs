@@ -206,4 +206,64 @@ public class OAuthPkceTests {
     var email = OAuthPkce.EmailFromIdToken("hdr." + payload + ".sig");
     Assert.Equal("a@gmail.com", email);
   }
+
+  [Fact]
+  public void MicrosoftUpnFromAccessToken_PrefersUpnOverEmailAlias() {
+    var payload = JwtPayload(
+      "{\"email\":\"alias@contoso.com\",\"preferred_username\":\"user@contoso.com\",\"upn\":\"user@contoso.com\"}");
+    var upn = OAuthPkce.MicrosoftUpnFromAccessToken("hdr." + payload + ".sig");
+    Assert.Equal("user@contoso.com", upn);
+  }
+
+  [Fact]
+  public void MicrosoftUpnFromAccessToken_FallsBackToPreferredUsername() {
+    var payload = JwtPayload("{\"preferred_username\":\"user@contoso.com\",\"email\":\"alias@contoso.com\"}");
+    var upn = OAuthPkce.MicrosoftUpnFromAccessToken("hdr." + payload + ".sig");
+    Assert.Equal("user@contoso.com", upn);
+  }
+
+  [Fact]
+  public void MicrosoftUpnFromAccessToken_IgnoresOpaqueToken() {
+    Assert.Null(OAuthPkce.MicrosoftUpnFromAccessToken("not-a-jwt"));
+    Assert.Null(OAuthPkce.MicrosoftUpnFromAccessToken(""));
+  }
+
+  [Fact]
+  public void ResolveOAuthLoginName_MicrosoftUsesTokenUpnWhenAddressIsAlias() {
+    var payload = JwtPayload("{\"upn\":\"user@contoso.com\",\"email\":\"alias@contoso.com\"}");
+    var token = "hdr." + payload + ".sig";
+    var user = OAuthPkce.ResolveOAuthLoginName(
+      "alias@contoso.com",
+      MailAuthKind.Microsoft,
+      MailProvider.Outlook,
+      token);
+    Assert.Equal("user@contoso.com", user);
+  }
+
+  [Fact]
+  public void ResolveOAuthLoginName_MicrosoftFallsBackWhenTokenHasNoUpn() {
+    var user = OAuthPkce.ResolveOAuthLoginName(
+      "alias@contoso.com",
+      MailAuthKind.Microsoft,
+      MailProvider.Outlook,
+      "opaque-access-token");
+    Assert.Equal("alias@contoso.com", user);
+  }
+
+  [Fact]
+  public void ResolveOAuthLoginName_GoogleKeepsLoginName() {
+    var payload = JwtPayload("{\"upn\":\"ignored@example.com\"}");
+    var user = OAuthPkce.ResolveOAuthLoginName(
+      "a@gmail.com",
+      MailAuthKind.Google,
+      MailProvider.Gmail,
+      "hdr." + payload + ".sig");
+    Assert.Equal("a@gmail.com", user);
+  }
+
+  private static string JwtPayload(string json) =>
+    Convert.ToBase64String(Encoding.UTF8.GetBytes(json))
+      .TrimEnd('=')
+      .Replace('+', '-')
+      .Replace('/', '_');
 }

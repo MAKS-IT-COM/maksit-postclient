@@ -1,8 +1,8 @@
 # Postclient
 
-![Line Coverage](https://img.shields.io/badge/Line%20Coverage-37.3%25-yellow)
-![Branch Coverage](https://img.shields.io/badge/Branch%20Coverage-27.1%25-yellow)
-![Method Coverage](https://img.shields.io/badge/Method%20Coverage-34.7%25-yellow)
+![Line Coverage](https://img.shields.io/badge/Line%20Coverage-37.4%25-yellow)
+![Branch Coverage](https://img.shields.io/badge/Branch%20Coverage-27.2%25-yellow)
+![Method Coverage](https://img.shields.io/badge/Method%20Coverage-34.8%25-yellow)
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue)](LICENSE.md)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D6)
